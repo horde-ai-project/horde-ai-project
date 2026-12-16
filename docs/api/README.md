@@ -4,7 +4,7 @@ Base URL (default): `http://127.0.0.1:8787`
 
 Auth: `Authorization: Bearer <api_key>` on all `/v1/*` routes except `/health` and `/v1/meta`.
 
-Machine-readable contract: [`openapi.yaml`](./openapi.yaml).
+Machine-readable contract: [`../openapi.yaml`](../openapi.yaml).
 
 Plain-English term definitions: [`../GLOSSARY.md`](../GLOSSARY.md).
 

@@ -101,7 +101,7 @@ A Horde peer identity (often shown as a fingerprint / Ed25519 public key hex). P
 Cryptographic handshake protocol used for mesh peer channels (Noise XX pattern). Separates mesh traffic from the HTTP admin/studio API.
 
 **OpenAPI**  
-Machine-readable HTTP API description (`docs/api/openapi.yaml`). The human guide is `docs/api/README.md`.
+Machine-readable HTTP API description (`docs/openapi.yaml`). The human guide is `docs/api/README.md`.
 
 **Operator UI**  
 Localhost browser panels at `/ui/` (Host, Nodes, Jobs, Monitor, Help). For node operators — **not** a built-in AI studio.
@@ -180,7 +180,7 @@ GPU memory budget (often MiB). Jobs may request `requested_vram_mb`; support mat
 | [INSTALL.md](INSTALL.md) | Full install, env table, mesh safety |
 | [OPERATIONS.md](OPERATIONS.md) | Day-to-day Host / Nodes / Jobs / Monitor how-to |
 | [api/README.md](api/README.md) | Human endpoint reference |
-| [api/openapi.yaml](openapi.yaml) | Machine-readable API contract |
+| [openapi.yaml](openapi.yaml) | Machine-readable API contract |
 | [README.md](../README.md) | Project overview |
 
 ## License
