@@ -127,5 +127,5 @@ Quick demo script: `./scripts/demo-two-node.sh`.
 | [OPERATIONS.md](OPERATIONS.md) | Plain-English how-to for Host, Nodes, Jobs, Monitor, and curl |
 | [GLOSSARY.md](GLOSSARY.md) | Abbreviations, acronyms, and jargon in plain English |
 | [api/README.md](api/README.md) | Endpoint reference for studios and admins |
-| [api/openapi.yaml](api/openapi.yaml) | Machine-readable API contract |
+| [openapi.yaml](openapi.yaml) | Machine-readable API contract |
 | [README.md](../README.md) | Project overview and Phase D features |

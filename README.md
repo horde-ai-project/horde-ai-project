@@ -129,7 +129,7 @@ Every job **must** pin a `model_id` + `revision_hash`. Results include a worker 
 - Operations (how to do each task): [`docs/OPERATIONS.md`](docs/OPERATIONS.md)
 - Glossary (terms & acronyms): [`docs/GLOSSARY.md`](docs/GLOSSARY.md)
 - Human API guide: [`docs/api/README.md`](docs/api/README.md)
-- OpenAPI 3: [`docs/api/openapi.yaml`](docs/api/openapi.yaml)
+- OpenAPI 3: [`docs/openapi.yaml`](docs/openapi.yaml)
 
 ## Explicitly out of scope (Phase D)
 
