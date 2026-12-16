@@ -476,6 +476,7 @@ Same bindings as the Host panel: submit job (`Ctrl`/`⌘`+`Enter`), refresh mesh
 |-----|----------|
 | [INSTALL.md](INSTALL.md) | Full install (Windows + Linux), env table |
 | [GETTING_STARTED.md](GETTING_STARTED.md) | Short path from zero to first call |
+| [GLOSSARY.md](../../docs/GLOSSARY.md) | Abbreviations, acronyms, and jargon |
 | [api/README.md](api/README.md) | Endpoint reference |
 | [api/openapi.yaml](api/openapi.yaml) | Machine-readable contract |
 | [README.md](../README.md) | Project overview |

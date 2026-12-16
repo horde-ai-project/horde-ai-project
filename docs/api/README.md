@@ -6,6 +6,8 @@ Auth: `Authorization: Bearer <api_key>` on all `/v1/*` routes except `/health` a
 
 Machine-readable contract: [`openapi.yaml`](./openapi.yaml).
 
+Plain-English term definitions: [`../GLOSSARY.md`](../GLOSSARY.md).
+
 Admin/studio HTTP is **localhost / collective-only**. The invite-bounded mesh listens on a **separate** bind and never carries admin traffic. Public DHT discovery is an **explicit opt-in stub** (default off). Soft reputation is local and non-transferable.
 
 **Mesh bind:** env `HORDE_MESH_BIND` is the **startup** default. While running, enable or rebind with `POST /v1/admin/mesh/bind` (true runtime rebind — no process restart) or the operator UI (**Host → Mesh bind** / **Nodes → Set bind**). `GET /v1/admin/config` returns the current redacted bind (`mesh_bind`, `mesh_enabled`) and **never** the passphrase.
