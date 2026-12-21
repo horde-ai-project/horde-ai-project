@@ -603,6 +603,10 @@ tbody tr:hover {
   animation: rise 0.35s ease both;
 }
 
+.banner[hidden] {
+  display: none !important;
+}
+
 .banner[data-kind="offline"] {
   border-color: var(--bad);
   background: color-mix(in srgb, var(--bad) 12%, var(--surface));
