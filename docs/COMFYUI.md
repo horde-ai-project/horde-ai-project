@@ -46,8 +46,12 @@ The peer must already have the workflow nodes and the pinned checkpoint. Empty `
 1. Run Horde with mesh bound to a reachable address and invite-join.
 2. Enable the member and set `accept_network_jobs`.
 3. Run ComfyUI on `127.0.0.1:8188`.
-4. Open the operator UI at `http://127.0.0.1:8787/ui/`, save the API key, and open **Adapters**.
-5. On the ComfyUI adapter, set the loopback ComfyUI URL, models directory, optional custom-nodes directory, Horde base URL, artifact output directory, and enablement. Save.
+4. Open the operator UI at `http://127.0.0.1:8787/ui/`.
+5. Paste the studio API key from the startup log and click **Save**.
+6. Click **Adapters**.
+7. Edit the ComfyUI settings: enablement, loopback ComfyUI URL, models directory, optional custom-nodes directory, Horde base URL, artifact output directory, and custom node install directory.
+8. Click **Save adapter**.
+9. Click **Rescan models** to refresh fingerprints. Copy `model_id` and `revision_hash` into the ComfyUI node.
 
 Until the first save, environment values seed the page: `HORDE_COMFYUI_URL`, `HORDE_COMFYUI_MODELS`, `HORDE_COMFYUI_CUSTOM_NODES`, `HORDE_BASE_URL`, and `HORDE_COMFY_OUTPUT`. After a save, `{data_dir}/adapters.json` is the source of truth. That file never stores the studio API key. ComfyUI and Horde URLs must be `http` loopback.
 

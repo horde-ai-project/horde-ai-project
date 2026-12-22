@@ -52,7 +52,7 @@ Copy the studio API key from the startup log. Check liveness:
 curl -s http://127.0.0.1:8787/health
 ```
 
-Open the operator UI at `http://127.0.0.1:8787/ui/` and paste the API key. Adapter settings, including ComfyUI, are on **Adapters**. A dismissible first-run checklist walks bind → mint → join → submit. Day-to-day ops (shortcuts, theme OS sync, drain, invite TTL/QR, mute peer, result preview, mesh health, templates, export, join diagnostics, offline/throttle banners) are in the UI and in the bundled guide at `http://127.0.0.1:8787/ui/help/`. Or use `./scripts/horde-start.sh` / `.\scripts\horde-start.ps1` (optional browser open via `HORDE_OPEN_BROWSER=1`).
+Open the operator UI at `http://127.0.0.1:8787/ui/`, paste the API key from the startup log, and click **Save**. To configure ComfyUI, click **Adapters**, edit the settings, click **Save adapter**, then click **Rescan models**. Directory paths must be absolute, must not contain `..`, and must stay inside the Horde data directory, the process directory, the user profile, or `HORDE_ADAPTER_PATH_ROOTS`. A dismissible first-run checklist walks bind → mint → join → submit. Day-to-day ops (shortcuts, theme OS sync, drain, invite TTL/QR, mute peer, result preview, mesh health, templates, export, join diagnostics, offline/throttle banners) are in the UI and in the bundled guide at `http://127.0.0.1:8787/ui/help/`. Or use `./scripts/horde-start.sh` / `.\scripts\horde-start.ps1` (optional browser open via `HORDE_OPEN_BROWSER=1`).
 
 ## 4. Call the API
 

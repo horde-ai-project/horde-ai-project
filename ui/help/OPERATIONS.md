@@ -468,7 +468,14 @@ Local mode (no mesh) does not apply soft-reputation effects between peers.
 
 **Adapters** configures studio adapters on this host. ComfyUI is the first adapter.
 
-Open `http://127.0.0.1:8787/ui/`, save the API key, then choose **Adapters**.
+How to use the page:
+
+1. Open `http://127.0.0.1:8787/ui/`.
+2. Paste the studio API key from the Horde startup log and click **Save**.
+3. Click **Adapters**.
+4. Edit the ComfyUI settings on the form.
+5. Click **Save adapter**.
+6. Click **Rescan models** to refresh the fingerprint list.
 
 On the ComfyUI form you can set:
 
