@@ -10,4 +10,5 @@ pub use head::{
     CollectiveHead, CollectiveStatus, DiagnosticCheck, DrainStatus, JoinDiagnostics,
     MeshJoinRequest, MintInviteRequest,
 };
+pub use horde_protocol::VideoArtifactMeta;
 pub use scheduler::pick_server;

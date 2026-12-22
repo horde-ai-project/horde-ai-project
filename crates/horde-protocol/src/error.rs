@@ -30,6 +30,12 @@ pub enum ProtocolError {
     AttestationInvalid(String),
     #[error("no capable mesh peer for job")]
     NoMeshPeer,
+    #[error("no capable mesh peer for job: {code}: {detail}")]
+    NoMeshMatch { code: String, detail: String },
+    #[error("invalid video payload: {0}")]
+    InvalidVideoPayload(String),
+    #[error("artifact not found")]
+    ArtifactNotFound,
     #[error("invalid tokenisation request: {0}")]
     InvalidTokenize(String),
     #[error("resource gate: {0}")]

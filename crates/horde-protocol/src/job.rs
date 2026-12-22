@@ -373,13 +373,12 @@ pub fn validate_work_kind(
             }
         }
         WorkKind::VideoGenerate => {
-            // Video is whole-unit and must declare VRAM need via requested_vram_mb at schedule time;
-            // payload non-empty check only here.
             if payload.trim().is_empty() {
-                return Err(ProtocolError::Other(
+                return Err(ProtocolError::InvalidVideoPayload(
                     "video_generate payload must not be empty".into(),
                 ));
             }
+            let _ = crate::video::VideoPayload::parse(payload)?;
         }
         WorkKind::StubEcho | WorkKind::TextGenerate => {}
     }

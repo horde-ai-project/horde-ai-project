@@ -84,6 +84,7 @@ Admin/studio HTTP is **localhost / collective-only**. The invite-bounded mesh li
 | GET | `/v1/jobs/{job_id}` | Job status (includes timeline) |
 | GET | `/v1/jobs/{job_id}/timeline` | State history with timestamps and peer/server |
 | GET | `/v1/jobs/{job_id}/result` | Result + worker attestation (when succeeded) |
+| GET | `/v1/jobs/{job_id}/artifact` | Video artifact bytes after a succeeded `video_generate` job |
 | POST | `/v1/jobs/{job_id}/cancel` | Cancel if not terminal |
 | POST | `/v1/jobs/{job_id}/accept` | Requester accepts attested result (updates soft reputation) |
 | POST | `/v1/jobs/{job_id}/reject` | Requester rejects attested result (updates soft reputation) |
@@ -110,6 +111,8 @@ Admin/studio HTTP is **localhost / collective-only**. The invite-bounded mesh li
 
 `priority_hint` (optional, 0–100): soft preference among invite-trusted mesh peers. Not a credit spend.
 
+Mesh video no-match responses include `"code"` (for example `no_fingerprint_match`) beside `"error"`. Routing `mesh` does not fall back to local execution.
+
 `kind` values:
 
 | Kind | Shardable | Notes |
@@ -118,7 +121,7 @@ Admin/studio HTTP is **localhost / collective-only**. The invite-bounded mesh li
 | `text_generate` | no | Whole-unit generative |
 | `tokenize` | **yes** | Requires `tokenizer_revision`; deterministic chunks |
 | `embed` | **yes** | Requires `tokenizer_revision`; stub checksum path |
-| `video_generate` | no | Hard gate: CUDA/ROCm + ≥12288 MiB; stub rejects |
+| `video_generate` | no | Hard gate: CUDA/ROCm + ≥12288 MiB; stub rejects. Payload schema `horde.comfy.video.v1`. Mesh assignment matches advert v2 before offer. See [`../COMFYUI.md`](../COMFYUI.md). |
 
 ## Mesh bind body
 

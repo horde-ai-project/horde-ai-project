@@ -26,7 +26,12 @@ pub fn support_matrix() -> Vec<WorkSupport> {
     vec![
         WorkSupport {
             kind: WorkKind::StubEcho,
-            backends: vec![BackendKind::Stub, BackendKind::Cpu],
+            backends: vec![
+                BackendKind::Stub,
+                BackendKind::Cpu,
+                BackendKind::Cuda,
+                BackendKind::Rocm,
+            ],
             min_vram_mb: 0,
             requires_tokenizer_revision: false,
             shardable: false,

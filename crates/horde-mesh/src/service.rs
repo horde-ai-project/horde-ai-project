@@ -11,9 +11,11 @@ use chrono::Utc;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use horde_node::IdentityKeys;
 use horde_protocol::{
-    BootstrapPeer, CapabilityAdvert, JobCreateRequest, JobId, JobResult, MeshMessage, MeshPeerInfo,
-    NodeId, ProtocolError, ProtocolResult, PublicDhtConfig, PublicDhtStub, PublicKeyBytes,
-    ResourceProofChallenge, ResourceProofResponse, PROTOCOL_VERSION,
+    classify_video_no_match, peer_matches_video_job, BootstrapPeer, CapabilityAdvert,
+    JobCreateRequest, JobId, JobResult, JobStatus, MatchCandidate, MeshMessage, MeshPeerInfo,
+    NoMatchCode, NodeId, ProtocolError, ProtocolResult, PublicDhtConfig, PublicDhtStub,
+    PublicKeyBytes, ResourceProofChallenge, ResourceProofResponse, VideoPayload, WorkKind,
+    PROTOCOL_VERSION, VIDEO_ARTIFACT_CHUNK_BYTES,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, Mutex, RwLock};
@@ -29,8 +31,20 @@ use crate::mute::LocalMuteList;
 pub trait MeshHost: Send + Sync {
     async fn validate_mesh_invite(&self, token: &str) -> ProtocolResult<()>;
     async fn local_capability(&self) -> CapabilityAdvert;
+    /// Rebuild the local advert (VRAM, models, ComfyUI). Default: return current.
+    async fn refresh_capability(&self) -> CapabilityAdvert {
+        self.local_capability().await
+    }
     /// Execute an inbound mesh job on this collective (stub GPU OK).
     async fn execute_mesh_job(&self, request: JobCreateRequest) -> ProtocolResult<JobResult>;
+    /// Read a job-scoped artifact produced by the local executor.
+    async fn read_local_artifact(
+        &self,
+        _job_id: &str,
+        _artifact_id: &str,
+    ) -> ProtocolResult<Vec<u8>> {
+        Err(ProtocolError::ArtifactNotFound)
+    }
     /// Soft reputation: we completed work for this invite-trusted peer (Phase D).
     async fn note_outbound_work(&self, peer_id: &str);
     /// Soft reputation: decline pure consumers after local fair-share threshold.
@@ -70,9 +84,12 @@ pub struct MeshService {
     bootstrap: RwLock<Vec<BootstrapPeer>>,
     dht: Mutex<PublicDhtStub>,
     pending_jobs: Mutex<HashMap<JobId, PendingJob>>,
+    pending_artifacts: Mutex<HashMap<String, oneshot::Sender<ProtocolResult<Vec<u8>>>>>,
+    artifact_bufs: Mutex<HashMap<String, Vec<u8>>>,
     /// Outstanding Ping send times for RTT measurement.
     pending_pings: Mutex<HashMap<String, Instant>>,
     listener: Mutex<Option<JoinHandle<()>>>,
+    refresh: Mutex<Option<JoinHandle<()>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -108,8 +125,11 @@ impl MeshService {
             bootstrap: RwLock::new(Vec::new()),
             dht: Mutex::new(PublicDhtStub::new(PublicDhtConfig::from_env())),
             pending_jobs: Mutex::new(HashMap::new()),
+            pending_artifacts: Mutex::new(HashMap::new()),
+            artifact_bufs: Mutex::new(HashMap::new()),
             pending_pings: Mutex::new(HashMap::new()),
             listener: Mutex::new(None),
+            refresh: Mutex::new(None),
         }))
     }
 
@@ -231,7 +251,37 @@ impl MeshService {
             }
         });
         *slot = Some(handle);
+        self.spawn_capability_refresh().await;
         Ok(())
+    }
+
+    async fn spawn_capability_refresh(self: &Arc<Self>) {
+        let mut slot = self.refresh.lock().await;
+        if slot.is_some() {
+            return;
+        }
+        let this = Arc::clone(self);
+        let handle = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let _ = this.host.refresh_capability().await;
+                let advert = this.host.local_capability().await;
+                this.broadcast_capability(advert).await;
+            }
+        });
+        *slot = Some(handle);
+    }
+
+    async fn broadcast_capability(&self, advert: CapabilityAdvert) {
+        let sessions: Vec<_> = self.peers.read().await.values().cloned().collect();
+        for session in sessions {
+            let _ = session
+                .channel
+                .send_json(&MeshMessage::Capability {
+                    advert: advert.clone(),
+                })
+                .await;
+        }
     }
 
     /// Stop the accept loop (existing peer sessions stay up until they drop).
@@ -240,6 +290,9 @@ impl MeshService {
             handle.abort();
             // Let the aborted task drop its TcpListener before a rebind.
             tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if let Some(handle) = self.refresh.lock().await.take() {
+            handle.abort();
         }
     }
 
@@ -333,7 +386,18 @@ impl MeshService {
             .ok_or(ProtocolError::PeerNotFound)?;
 
         if let Some(cap) = &session.info.capability {
-            if !cap.supports_fingerprint(&request.fingerprint) {
+            let ok = if matches!(request.kind, WorkKind::VideoGenerate) {
+                let payload = VideoPayload::parse(&request.payload).ok();
+                peer_matches_video_job(
+                    cap,
+                    &request.fingerprint,
+                    request.requested_vram_mb,
+                    payload.as_ref(),
+                )
+            } else {
+                cap.supports_fingerprint(&request.fingerprint)
+            };
+            if !ok {
                 return Err(ProtocolError::CapabilityMismatch(format!(
                     "peer lacks {}",
                     request.fingerprint.compact()
@@ -359,7 +423,8 @@ impl MeshService {
             return Err(ProtocolError::Other(format!("send job offer: {e}")));
         }
 
-        match tokio::time::timeout(Duration::from_secs(30), rx).await {
+        let wait = offer_timeout(&request.kind);
+        match tokio::time::timeout(wait, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(ProtocolError::Other("job channel closed".into())),
             Err(_) => {
@@ -370,20 +435,104 @@ impl MeshService {
     }
 
     /// List connected peers that advertise the fingerprint (blocklist filtered).
-    pub async fn list_capable_peers(&self, request: &JobCreateRequest) -> Vec<String> {
+    pub async fn list_capable_peers(self: &Arc<Self>, request: &JobCreateRequest) -> Vec<String> {
+        match self.list_capable_peers_or_reason(request).await {
+            Ok(ids) => ids,
+            Err(_) => Vec::new(),
+        }
+    }
+
+    async fn list_capable_peers_or_reason(
+        self: &Arc<Self>,
+        request: &JobCreateRequest,
+    ) -> Result<Vec<String>, ProtocolError> {
+        if matches!(request.kind, WorkKind::VideoGenerate) {
+            self.refresh_stale_adverts().await;
+        }
+        let payload = if matches!(request.kind, WorkKind::VideoGenerate) {
+            VideoPayload::parse(&request.payload).ok()
+        } else {
+            None
+        };
         let peers = self.peers.read().await;
         let mut capable = Vec::new();
+        let mut candidates = Vec::new();
         for (id, session) in peers.iter() {
             if self.blocklist.is_blocked(id).await {
                 continue;
             }
+            if self.mute_list.is_muted(id).await {
+                continue;
+            }
+            candidates.push(MatchCandidate {
+                peer_id: id.clone(),
+                capability: session.info.capability.clone(),
+            });
             if let Some(cap) = &session.info.capability {
-                if cap.supports_fingerprint(&request.fingerprint) {
+                let ok = if matches!(request.kind, WorkKind::VideoGenerate) {
+                    peer_matches_video_job(
+                        cap,
+                        &request.fingerprint,
+                        request.requested_vram_mb,
+                        payload.as_ref(),
+                    )
+                } else {
+                    cap.supports_fingerprint(&request.fingerprint)
+                };
+                if ok {
                     capable.push(id.clone());
                 }
             }
         }
-        capable
+        if capable.is_empty() {
+            if matches!(request.kind, WorkKind::VideoGenerate) {
+                if peers.is_empty() {
+                    return Err(no_match(NoMatchCode::NoConnectedPeers, "no connected mesh peers"));
+                }
+                let code = classify_video_no_match(
+                    &candidates,
+                    &request.fingerprint,
+                    request.requested_vram_mb,
+                    payload.as_ref(),
+                );
+                return Err(no_match(code, "no peer matched the video job"));
+            }
+            return Err(ProtocolError::NoMeshPeer);
+        }
+        Ok(capable)
+    }
+
+    async fn refresh_stale_adverts(self: &Arc<Self>) {
+        let stale: Vec<String> = {
+            let peers = self.peers.read().await;
+            peers
+                .iter()
+                .filter(|(_, session)| advert_is_stale(session.info.capability.as_ref()))
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for peer_id in &stale {
+            let _ = self.query_capability(peer_id).await;
+        }
+        if !stale.is_empty() {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+    }
+
+    pub async fn query_capability(&self, peer_id: &str) -> ProtocolResult<()> {
+        let session = self
+            .peers
+            .read()
+            .await
+            .get(peer_id)
+            .cloned()
+            .ok_or(ProtocolError::PeerNotFound)?;
+        session
+            .channel
+            .send_json(&MeshMessage::CapabilityQuery)
+            .await
+            .map_err(|e| ProtocolError::Other(format!("capability query: {e}")))?;
+        Ok(())
     }
 
     /// Pick a connected peer by fair-share / priority ranking among capable peers (Phase D).
@@ -391,10 +540,7 @@ impl MeshService {
         self: &Arc<Self>,
         request: &JobCreateRequest,
     ) -> ProtocolResult<String> {
-        let capable = self.list_capable_peers(request).await;
-        if capable.is_empty() {
-            return Err(ProtocolError::NoMeshPeer);
-        }
+        let capable = self.list_capable_peers_or_reason(request).await?;
         let ranked = self
             .host
             .rank_mesh_peers(&capable, request.priority_hint)
@@ -406,10 +552,57 @@ impl MeshService {
             }
             return Ok(id.clone());
         }
-        ranked
-            .into_iter()
-            .next()
-            .ok_or(ProtocolError::NoMeshPeer)
+        ranked.into_iter().next().ok_or_else(|| {
+            if matches!(request.kind, WorkKind::VideoGenerate) {
+                no_match(NoMatchCode::NoFingerprintMatch, "no ranked peer remained")
+            } else {
+                ProtocolError::NoMeshPeer
+            }
+        })
+    }
+
+    /// Pull a job artifact from a peer over the Noise session (chunked; frame-safe).
+    pub async fn fetch_artifact(
+        self: &Arc<Self>,
+        peer_id: &str,
+        job_id: JobId,
+        artifact_id: &str,
+    ) -> ProtocolResult<Vec<u8>> {
+        let session = self
+            .peers
+            .read()
+            .await
+            .get(peer_id)
+            .cloned()
+            .ok_or(ProtocolError::PeerNotFound)?;
+        let key = artifact_key(&job_id, artifact_id);
+        let (tx, rx) = oneshot::channel();
+        self.pending_artifacts.lock().await.insert(key.clone(), tx);
+        self.artifact_bufs
+            .lock()
+            .await
+            .insert(key.clone(), Vec::new());
+        if let Err(e) = session
+            .channel
+            .send_json(&MeshMessage::ArtifactRequest {
+                job_id,
+                artifact_id: artifact_id.to_string(),
+            })
+            .await
+        {
+            self.pending_artifacts.lock().await.remove(&key);
+            self.artifact_bufs.lock().await.remove(&key);
+            return Err(ProtocolError::Other(format!("artifact request: {e}")));
+        }
+        match tokio::time::timeout(Duration::from_secs(120), rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(ProtocolError::Other("artifact channel closed".into())),
+            Err(_) => {
+                self.pending_artifacts.lock().await.remove(&key);
+                self.artifact_bufs.lock().await.remove(&key);
+                Err(ProtocolError::Other("artifact fetch timed out".into()))
+            }
+        }
     }
 
     pub async fn block_peer(self: &Arc<Self>, node_id: &str) {
@@ -661,30 +854,111 @@ impl MeshService {
                             .await?;
                         continue;
                     }
-                    match self.host.execute_mesh_job(request).await {
-                        Ok(result) => {
-                            if let Err(err) = result.attestation.verify(&result.output) {
-                                channel
+                    let host = Arc::clone(&self.host);
+                    let reply = channel.clone();
+                    let peer_for_job = peer_id.clone();
+                    tokio::spawn(async move {
+                        let progress = reply.clone();
+                        let video = matches!(request.kind, WorkKind::VideoGenerate);
+                        let ticker = if video {
+                            Some(tokio::spawn(async move {
+                                loop {
+                                    tokio::time::sleep(Duration::from_secs(15)).await;
+                                    let _ = progress
+                                        .send_json(&MeshMessage::JobProgress {
+                                            job_id,
+                                            status: JobStatus::Running,
+                                        })
+                                        .await;
+                                }
+                            }))
+                        } else {
+                            None
+                        };
+                        let outcome = host.execute_mesh_job(request).await;
+                        if let Some(handle) = ticker {
+                            handle.abort();
+                        }
+                        match outcome {
+                            Ok(result) => {
+                                if let Err(err) = result.attestation.verify(&result.output) {
+                                    let _ = reply
+                                        .send_json(&MeshMessage::JobFailed {
+                                            job_id,
+                                            error: format!("local attestation invalid: {err}"),
+                                        })
+                                        .await;
+                                } else {
+                                    host.note_outbound_work(&peer_for_job).await;
+                                    let _ = reply
+                                        .send_json(&MeshMessage::JobComplete { job_id, result })
+                                        .await;
+                                }
+                            }
+                            Err(err) => {
+                                let _ = reply
                                     .send_json(&MeshMessage::JobFailed {
                                         job_id,
-                                        error: format!("local attestation invalid: {err}"),
+                                        error: err.to_string(),
                                     })
-                                    .await?;
-                            } else {
-                                self.host.note_outbound_work(&peer_id).await;
-                                channel
-                                    .send_json(&MeshMessage::JobComplete { job_id, result })
-                                    .await?;
+                                    .await;
                             }
                         }
-                        Err(err) => {
+                    });
+                }
+                MeshMessage::JobProgress { .. } => {}
+                MeshMessage::ArtifactRequest { job_id, artifact_id } => {
+                    match self
+                        .host
+                        .read_local_artifact(&job_id.to_string(), &artifact_id)
+                        .await
+                    {
+                        Ok(bytes) => {
+                            if let Err(err) =
+                                send_artifact_chunks(&channel, job_id, &artifact_id, &bytes).await
+                            {
+                                warn!(error = %err, "artifact send failed");
+                            }
+                        }
+                        Err(_) => {
                             channel
-                                .send_json(&MeshMessage::JobFailed {
+                                .send_json(&MeshMessage::ArtifactMissing {
                                     job_id,
-                                    error: err.to_string(),
+                                    artifact_id,
                                 })
                                 .await?;
                         }
+                    }
+                }
+                MeshMessage::ArtifactChunk {
+                    job_id,
+                    artifact_id,
+                    data_b64,
+                    done,
+                    ..
+                } => {
+                    let key = artifact_key(&job_id, &artifact_id);
+                    if let Ok(chunk) = base64::Engine::decode(
+                        &base64::engine::general_purpose::STANDARD,
+                        data_b64.as_bytes(),
+                    ) {
+                        let mut bufs = self.artifact_bufs.lock().await;
+                        let entry = bufs.entry(key.clone()).or_default();
+                        entry.extend_from_slice(&chunk);
+                        if done {
+                            let bytes = bufs.remove(&key).unwrap_or_default();
+                            drop(bufs);
+                            if let Some(tx) = self.pending_artifacts.lock().await.remove(&key) {
+                                let _ = tx.send(Ok(bytes));
+                            }
+                        }
+                    }
+                }
+                MeshMessage::ArtifactMissing { job_id, artifact_id } => {
+                    let key = artifact_key(&job_id, &artifact_id);
+                    self.artifact_bufs.lock().await.remove(&key);
+                    if let Some(tx) = self.pending_artifacts.lock().await.remove(&key) {
+                        let _ = tx.send(Err(ProtocolError::ArtifactNotFound));
                     }
                 }
                 MeshMessage::JobComplete { job_id, result } => {
@@ -751,4 +1025,79 @@ impl MeshService {
             other => Err(anyhow::anyhow!("expected Hello, got {other:?}")),
         }
     }
+}
+
+fn offer_timeout(kind: &WorkKind) -> Duration {
+    if matches!(kind, WorkKind::VideoGenerate) {
+        let secs = std::env::var("HORDE_VIDEO_JOB_TIMEOUT_SECS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(15 * 60);
+        Duration::from_secs(secs.max(60))
+    } else {
+        Duration::from_secs(30)
+    }
+}
+
+fn advert_is_stale(cap: Option<&CapabilityAdvert>) -> bool {
+    let Some(cap) = cap else {
+        return true;
+    };
+    let Some(at) = cap.advertised_at.as_deref() else {
+        return true;
+    };
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(at) else {
+        return true;
+    };
+    let age = chrono::Utc::now().signed_duration_since(parsed.with_timezone(&chrono::Utc));
+    age.num_seconds() > 45
+}
+
+fn no_match(code: NoMatchCode, detail: &str) -> ProtocolError {
+    ProtocolError::NoMeshMatch {
+        code: code.as_str().into(),
+        detail: detail.into(),
+    }
+}
+
+fn artifact_key(job_id: &JobId, artifact_id: &str) -> String {
+    format!("{job_id}:{artifact_id}")
+}
+
+async fn send_artifact_chunks(
+    channel: &SharedNoiseChannel,
+    job_id: JobId,
+    artifact_id: &str,
+    bytes: &[u8],
+) -> anyhow::Result<()> {
+    if bytes.is_empty() {
+        channel
+            .send_json(&MeshMessage::ArtifactChunk {
+                job_id,
+                artifact_id: artifact_id.to_string(),
+                offset: 0,
+                data_b64: String::new(),
+                done: true,
+            })
+            .await?;
+        return Ok(());
+    }
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        let end = (offset + VIDEO_ARTIFACT_CHUNK_BYTES).min(bytes.len());
+        let done = end == bytes.len();
+        let data_b64 =
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes[offset..end]);
+        channel
+            .send_json(&MeshMessage::ArtifactChunk {
+                job_id,
+                artifact_id: artifact_id.to_string(),
+                offset: offset as u64,
+                data_b64,
+                done,
+            })
+            .await?;
+        offset = end;
+    }
+    Ok(())
 }

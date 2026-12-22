@@ -765,6 +765,26 @@ paths:
           $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /v1/jobs/{job_id}/artifact:
+    get:
+      tags: [studio]
+      summary: Fetch video artifact bytes for a succeeded video_generate job
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Artifact bytes
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
   /v1/jobs/{job_id}/result:
     get:
       tags: [studio]
@@ -884,6 +904,9 @@ components:
       properties:
         error:
           type: string
+        code:
+          type: string
+          description: Present for mesh no-match and some video/artifact errors (e.g. no_fingerprint_match).
     ModelFingerprint:
       type: object
       required: [model_id, revision_hash]
@@ -911,10 +934,13 @@ components:
           description: |
             tokenize/embed are shardable under one pinned fingerprint (tokenizer_revision required).
             video_generate is whole-unit and hard-gated (CUDA/ROCm + high VRAM); stub rejects it.
+            Mesh video jobs match capability advert v2 before assignment and fail closed with ErrorBody.code.
         payload:
           type: string
           description: |
             For tokenize, JSON TokenizeRequest ({documents, chunk_size, seed}) or raw text.
+            For video_generate, JSON string with schema horde.comfy.video.v1
+            (workflow, inputs, output.container). No API keys or filesystem paths.
         requested_vram_mb:
           type: integer
           nullable: true
@@ -1098,6 +1124,10 @@ components:
     CapabilityAdvert:
       type: object
       additionalProperties: true
+      description: |
+        Capability snapshot. v2 adds advert_schema, advertised_at, accepts_network_jobs,
+        draining, busy, work_kinds, and runtime (ComfyUI version, custom node ids).
+        Legacy adverts remain valid for stub fingerprint jobs and are excluded from video_generate.
     ServerSnapshot:
       type: object
       required: [server_id, hostname, limits, capability, node_id]
