@@ -92,7 +92,7 @@ curl -s -X POST http://127.0.0.1:8787/v1/admin/reputation/<node_id>/priority `
 
 Mesh listens on a **separate** address from the HTTP API.
 
-1. **Startup default:** set `HORDE_MESH_BIND` (for example `127.0.0.1:9797`) before start, **or** leave it unset and enable later.
+1. **Startup default:** set `HORDE_MESH_BIND` before start (`0.0.0.0:9797` or a LAN IP for other machines; `127.0.0.1:9797` only for same-machine), **or** leave it unset and enable later.
 2. **While running:** change or enable the bind without restarting — operator UI **Host → Mesh bind** or **Nodes → Set bind**, or:
 
 ```bash
@@ -104,7 +104,7 @@ curl -s -X POST http://127.0.0.1:8787/v1/admin/mesh/bind \
 
 That is a **true runtime rebind** (in-process). `GET /v1/admin/config` shows the current redacted bind (`mesh_bind` / `mesh_enabled`) and **never** the passphrase.
 
-3. Mint a `mesh_join` invite, dial with `/v1/admin/mesh/join`. Bootstrap peers (`HORDE_BOOTSTRAP_PEERS`) are publish-only.
+3. Mint a `mesh_join` invite (join URI uses a reachable mesh address; `"local_only": true` only for same-machine), dial with `/v1/admin/mesh/join`. Bootstrap peers (`HORDE_BOOTSTRAP_PEERS`) are publish-only.
 
 See `docs/api/README.md`, `docs/INSTALL.md`, and `scripts/demo-two-node.sh`.
 

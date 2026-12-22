@@ -8,16 +8,17 @@ use horde_node::ServerSnapshot;
 use horde_protocol::{
     support_matrix, BootstrapPeer, FairShareConfig, InviteRecord, InviteRedeemRequest,
     InviteTokenPlain, JobCreateRequest, JobId, JobResult, JobStatusResponse, MeshPeerInfo,
-    PeerSoftScore, PublicDhtConfig, ResourceProofResponse, ResultDecision,
-    ServerLimits, PROTOCOL_VERSION,
+    PeerSoftScore, PublicDhtConfig, ResourceProofResponse, ResultDecision, ServerLimits,
+    PROTOCOL_VERSION,
 };
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::advertise::{advertise_mesh_addr, AdvertiseError};
 use crate::auth::{AdminAuth, StudioAuth};
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::AppState;
 
 pub fn api_router(state: AppState) -> Router {
@@ -41,11 +42,11 @@ pub fn api_router(state: AppState) -> Router {
         .route("/v1/admin/mesh/bind", post(set_mesh_bind))
         .route("/v1/admin/mesh/bootstrap", post(set_bootstrap))
         .route("/v1/admin/mesh/join", post(mesh_join))
-        .route("/v1/admin/mesh/blocklist", get(get_blocklist).post(block_peer))
         .route(
-            "/v1/admin/mesh/blocklist/:node_id",
-            delete(unblock_peer),
+            "/v1/admin/mesh/blocklist",
+            get(get_blocklist).post(block_peer),
         )
+        .route("/v1/admin/mesh/blocklist/:node_id", delete(unblock_peer))
         .route("/v1/admin/mesh/mute", get(get_mute_list).post(mute_peer))
         .route("/v1/admin/mesh/mute/:node_id", delete(unmute_peer))
         .route("/v1/admin/mesh/dht", get(dht_status).post(set_dht))
@@ -108,10 +109,7 @@ async fn health() -> Json<Health> {
 async fn meta(State(state): State<AppState>) -> Json<Value> {
     let mesh = state.head.mesh_status().await;
     let mode = if mesh.is_some() { "network" } else { "local" };
-    let public_dht_enabled = mesh
-        .as_ref()
-        .map(|m| m.public_dht.enabled)
-        .unwrap_or(false);
+    let public_dht_enabled = mesh.as_ref().map(|m| m.public_dht.enabled).unwrap_or(false);
     Json(json!({
         "name": "horde",
         "phase": "D",
@@ -165,31 +163,61 @@ async fn set_limits(
     Ok(Json(snap))
 }
 
+#[derive(Deserialize)]
+struct MintInviteBody {
+    purpose: horde_protocol::InvitePurpose,
+    #[serde(default = "default_invite_ttl")]
+    ttl_secs: i64,
+    #[serde(default)]
+    note: Option<String>,
+    /// Same-machine invite: advertise loopback. Default false (cross-machine).
+    #[serde(default)]
+    local_only: bool,
+}
+
+fn default_invite_ttl() -> i64 {
+    3600
+}
+
 async fn mint_invite(
     State(state): State<AppState>,
     _auth: AdminAuth,
-    Json(req): Json<MintInviteRequest>,
-) -> Json<Value> {
+    Json(body): Json<MintInviteBody>,
+) -> ApiResult<Json<Value>> {
+    let mesh_join = matches!(body.purpose, horde_protocol::InvitePurpose::MeshJoin);
+    let bind = state.head.mesh_bind_addr().await;
+    let advertised = match advertise_mesh_addr(bind, body.local_only) {
+        Ok(addr) => Some(addr),
+        Err(err) if mesh_join => {
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, err.message()));
+        }
+        Err(AdvertiseError::Unbound) => None,
+        Err(_) => None,
+    };
+
+    let req = MintInviteRequest {
+        purpose: body.purpose,
+        ttl_secs: body.ttl_secs,
+        note: body.note,
+    };
     let plain: InviteTokenPlain = state.head.mint_invite(req).await;
-    let mesh_addr = state.head.mesh_bind_addr().await.map(|a| a.to_string());
+    let mesh_addr = advertised.map(|a| a.to_string());
     let join_uri = mesh_addr
         .as_ref()
         .map(|addr| encode_join_uri(addr, &plain.token, plain.expires_at));
-    Json(json!({
+    Ok(Json(json!({
         "token_id": plain.token_id,
         "token": plain.token,
         "purpose": plain.purpose,
         "expires_at": plain.expires_at,
         "join_uri": join_uri,
         "mesh_addr": mesh_addr,
-        "note": "Plaintext token shown once. Paste join_uri / scan QR in the operator UI. No protocol crypto change."
-    }))
+        "local_only": body.local_only,
+        "note": "Plaintext token shown once. join_uri / mesh_addr use a reachable mesh host:port (not 127.0.0.1 / ::1 / 0.0.0.0) unless local_only is true. Paste join_uri / scan QR in the operator UI. No protocol crypto change."
+    })))
 }
 
-async fn list_invites(
-    State(state): State<AppState>,
-    _auth: AdminAuth,
-) -> Json<Vec<InviteRecord>> {
+async fn list_invites(State(state): State<AppState>, _auth: AdminAuth) -> Json<Vec<InviteRecord>> {
     Json(state.head.list_invites().await)
 }
 
@@ -254,9 +282,11 @@ async fn set_mesh_bind(
             format!("invalid mesh bind address: {e}"),
         )
     })?;
-    let actual = state.head.set_mesh_bind(bind).await.map_err(|e| {
-        crate::error::ApiError::new(StatusCode::BAD_REQUEST, e.to_string())
-    })?;
+    let actual = state
+        .head
+        .set_mesh_bind(bind)
+        .await
+        .map_err(|e| crate::error::ApiError::new(StatusCode::BAD_REQUEST, e.to_string()))?;
     {
         let mut cfg = state.public_config.write().await;
         cfg.mesh_bind = Some(actual.to_string());
@@ -298,10 +328,7 @@ struct BlockBody {
     node_id: String,
 }
 
-async fn get_blocklist(
-    State(state): State<AppState>,
-    _auth: AdminAuth,
-) -> ApiResult<Json<Value>> {
+async fn get_blocklist(State(state): State<AppState>, _auth: AdminAuth) -> ApiResult<Json<Value>> {
     let blocked = state.head.blocklist().await?;
     Ok(Json(json!({ "blocked_node_ids": blocked })))
 }
@@ -329,10 +356,7 @@ struct MuteBody {
     node_id: String,
 }
 
-async fn get_mute_list(
-    State(state): State<AppState>,
-    _auth: AdminAuth,
-) -> ApiResult<Json<Value>> {
+async fn get_mute_list(State(state): State<AppState>, _auth: AdminAuth) -> ApiResult<Json<Value>> {
     let muted = state.head.mute_list().await?;
     Ok(Json(json!({
         "muted_node_ids": muted,
@@ -361,10 +385,7 @@ async fn unmute_peer(
     Ok(Json(json!({ "unmuted": removed, "node_id": node_id })))
 }
 
-async fn get_support_matrix(
-    State(_state): State<AppState>,
-    _auth: AdminAuth,
-) -> Json<Value> {
+async fn get_support_matrix(State(_state): State<AppState>, _auth: AdminAuth) -> Json<Value> {
     Json(json!({ "workloads": support_matrix() }))
 }
 
@@ -386,10 +407,7 @@ async fn set_dht(
     Ok(Json(json!({ "public_dht": updated })))
 }
 
-async fn dht_challenge(
-    State(state): State<AppState>,
-    _auth: AdminAuth,
-) -> ApiResult<Json<Value>> {
+async fn dht_challenge(State(state): State<AppState>, _auth: AdminAuth) -> ApiResult<Json<Value>> {
     let challenge = state.head.dht_challenge().await?;
     Ok(Json(serde_json::to_value(challenge).unwrap_or(json!({}))))
 }
@@ -410,10 +428,7 @@ async fn dht_lookup(
     Ok(Json(json!({ "peers": peers })))
 }
 
-async fn get_reputation(
-    State(state): State<AppState>,
-    _auth: AdminAuth,
-) -> Json<Value> {
+async fn get_reputation(State(state): State<AppState>, _auth: AdminAuth) -> Json<Value> {
     let peers = state.head.reputation_snapshot().await;
     let config = state.head.fair_share_config().await;
     Json(json!({
@@ -525,17 +540,11 @@ async fn join_diagnostics(
     )
 }
 
-async fn export_snapshot(
-    State(state): State<AppState>,
-    _auth: AdminAuth,
-) -> Json<Value> {
+async fn export_snapshot(State(state): State<AppState>, _auth: AdminAuth) -> Json<Value> {
     Json(state.head.export_snapshot().await)
 }
 
-async fn mesh_health(
-    State(state): State<AppState>,
-    _auth: AdminAuth,
-) -> ApiResult<Json<Value>> {
+async fn mesh_health(State(state): State<AppState>, _auth: AdminAuth) -> ApiResult<Json<Value>> {
     let mesh = state.head.mesh_status().await.ok_or_else(|| {
         crate::error::ApiError::new(
             StatusCode::BAD_REQUEST,

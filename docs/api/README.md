@@ -12,6 +12,8 @@ Admin/studio HTTP is **localhost / collective-only**. The invite-bounded mesh li
 
 **Mesh bind:** env `HORDE_MESH_BIND` is the **startup** default. While running, enable or rebind with `POST /v1/admin/mesh/bind` (true runtime rebind — no process restart) or the operator UI (**Host → Mesh bind** / **Nodes → Set bind**). `GET /v1/admin/config` returns the current redacted bind (`mesh_bind`, `mesh_enabled`) and **never** the passphrase.
 
+**Invite advertise address:** `POST /v1/admin/invites` with `purpose: mesh_join` returns `join_uri` and `mesh_addr` using a host:port another machine can dial. A specific non-loopback listen IP is advertised as-is. Bind `0.0.0.0` or `::` substitutes this host’s LAN/routable IP. Unbound mesh or loopback-only bind returns `400` with bind guidance unless the body sets `"local_only": true` (same-machine; join URI may use loopback).
+
 ## Concepts
 
 | Term | Meaning |
@@ -52,7 +54,7 @@ Admin/studio HTTP is **localhost / collective-only**. The invite-bounded mesh li
 | POST | `/v1/admin/servers/{server_id}/limits` | Set GPU %, time window, disk, flags |
 | GET | `/v1/admin/support-matrix` | Workload gates (backends / VRAM / shardable) |
 | GET | `/v1/admin/invites` | List invite records (hashed secrets) |
-| POST | `/v1/admin/invites` | Mint invite (plaintext returned once) |
+| POST | `/v1/admin/invites` | Mint invite (plaintext returned once). `mesh_join` join URI / `mesh_addr` advertise a reachable mesh host:port (LAN IP if bind is `0.0.0.0`/`::`). Refuses unbound or loopback mesh unless `"local_only": true`. |
 | POST | `/v1/admin/invites/redeem` | Redeem invite (collective join bookkeeping) |
 | POST | `/v1/admin/api-keys` | Create an additional studio API key |
 | GET\|POST | `/v1/admin/drain` | Graceful drain status / begin drain (finish in-flight, then exit) |
@@ -126,12 +128,14 @@ Enable mesh if it was off, or rebind the accept socket **in-process** (no restar
 curl -s -X POST http://127.0.0.1:8787/v1/admin/mesh/bind \
   -H "Authorization: Bearer <api_key>" \
   -H 'Content-Type: application/json' \
-  -d '{"bind":"127.0.0.1:0"}'
+  -d '{"bind":"0.0.0.0:9100"}'
 ```
 
 ```json
-{ "bind": "127.0.0.1:0" }
+{ "bind": "0.0.0.0:9100" }
 ```
+
+Use `127.0.0.1` only for same-machine mesh. Cross-machine invites need a reachable bind.
 
 Successful response includes the actual listen address (ephemeral `:0` is resolved), for example:
 

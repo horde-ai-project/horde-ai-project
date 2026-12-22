@@ -373,28 +373,51 @@ impl CollectiveHead {
 
         let mesh = self.mesh_status().await;
         match &mesh {
-            Some(m) => checks.push(DiagnosticCheck {
-                id: "mesh_bind".into(),
-                ok: true,
-                detail: format!("mesh listening on {}", m.bind),
-            }),
+            Some(m) => {
+                let loopback = m
+                    .bind
+                    .parse::<SocketAddr>()
+                    .map(|a| a.ip().is_loopback())
+                    .unwrap_or(false);
+                checks.push(DiagnosticCheck {
+                    id: "mesh_bind".into(),
+                    ok: true,
+                    detail: if loopback {
+                        format!(
+                            "mesh listening on {} (loopback — other machines cannot dial this; rebind to 0.0.0.0 or a LAN IP for cross-machine invites)",
+                            m.bind
+                        )
+                    } else {
+                        format!("mesh listening on {}", m.bind)
+                    },
+                });
+            }
             None => checks.push(DiagnosticCheck {
                 id: "mesh_bind".into(),
                 ok: false,
-                detail: "mesh not enabled — set HORDE_MESH_BIND or POST /v1/admin/mesh/bind"
+                detail: "mesh not enabled — set HORDE_MESH_BIND or POST /v1/admin/mesh/bind to a reachable address (0.0.0.0 or LAN IP), not loopback, before cross-machine invites"
                     .into(),
             }),
         }
 
         if let Some(addr) = peer_addr.filter(|s| !s.trim().is_empty()) {
-            let parse_ok = addr.parse::<SocketAddr>().is_ok();
+            let parsed = addr.parse::<SocketAddr>();
+            let parse_ok = parsed.is_ok();
+            let loopback = parsed
+                .as_ref()
+                .map(|a| a.ip().is_loopback() || a.ip().is_unspecified())
+                .unwrap_or(false);
             checks.push(DiagnosticCheck {
                 id: "peer_addr".into(),
                 ok: parse_ok,
-                detail: if parse_ok {
-                    format!("peer mesh address parses as {addr}")
-                } else {
+                detail: if !parse_ok {
                     format!("invalid peer mesh address '{addr}' (expect host:port)")
+                } else if loopback {
+                    format!(
+                        "peer mesh address parses as {addr} (loopback/unspecified — another machine cannot connect; use the inviter's reachable LAN IP)"
+                    )
+                } else {
+                    format!("peer mesh address parses as {addr}")
                 },
             });
         } else {
@@ -488,10 +511,7 @@ impl CollectiveHead {
         plain
     }
 
-    pub async fn redeem_invite(
-        &self,
-        req: InviteRedeemRequest,
-    ) -> ProtocolResult<ServerSnapshot> {
+    pub async fn redeem_invite(&self, req: InviteRedeemRequest) -> ProtocolResult<ServerSnapshot> {
         let mut invites = self.invites.write().await;
         let record = invites
             .values_mut()
@@ -861,8 +881,7 @@ impl CollectiveHead {
                         j.error = None;
                         j.result_decision = ResultDecision::Pending;
                         j.push_timeline(
-                            JobTimelineEvent::new(JobStatus::Succeeded)
-                                .with_peer(peer_id.clone()),
+                            JobTimelineEvent::new(JobStatus::Succeeded).with_peer(peer_id.clone()),
                         );
                     }
                 }
@@ -1023,9 +1042,7 @@ impl MeshHost for CollectiveHead {
                 .result
                 .ok_or_else(|| ProtocolError::Other("missing result".into())),
             _ => Err(ProtocolError::Other(
-                finished
-                    .error
-                    .unwrap_or_else(|| "mesh job failed".into()),
+                finished.error.unwrap_or_else(|| "mesh job failed".into()),
             )),
         }
     }

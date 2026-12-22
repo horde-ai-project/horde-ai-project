@@ -55,7 +55,7 @@ Useful optional vars (full table in [INSTALL.md](INSTALL.md)):
 | Variable | Role |
 |----------|------|
 | `HORDE_BIND` | HTTP API + UI (default `127.0.0.1:8787`) |
-| `HORDE_MESH_BIND` | **Startup** mesh listen address (optional) |
+| `HORDE_MESH_BIND` | **Startup** mesh listen address (optional). Use `0.0.0.0` or a LAN IP if other machines will join; loopback is same-machine only |
 | `HORDE_OPEN_BROWSER` | `1` opens the UI when using start scripts |
 | `HORDE_UI_DIR` | Override path to `ui/` assets |
 
@@ -139,21 +139,23 @@ curl -s -X POST http://127.0.0.1:8787/v1/admin/servers/<server_id>/limits \
 
 Mesh uses a **separate** address from the HTTP API. You can set it at startup **or** while running (no process restart).
 
-**At start:** set `HORDE_MESH_BIND` (for example `127.0.0.1:9797`). Omit it to stay local-only until you enable mesh later.
+**At start:** set `HORDE_MESH_BIND`. Use `127.0.0.1:9797` only when every joiner is on **this** machine. For another computer, bind `0.0.0.0:9797` or this host’s LAN IP. Omit `HORDE_MESH_BIND` to stay local-only until you enable mesh later.
 
 **While running:**
 
-1. **Host → Mesh bind** — enter `host:port` (for example `127.0.0.1:0` or `0.0.0.0:9100`) → **Apply bind**.
+1. **Host → Mesh bind** — enter `host:port` (for example `0.0.0.0:9100`, or `127.0.0.1:0` for same-machine only) → **Apply bind**.
 2. Or **Nodes → Set bind** the same way.
 
 ```bash
 curl -s -X POST http://127.0.0.1:8787/v1/admin/mesh/bind \
   -H "Authorization: Bearer <api_key>" \
   -H 'Content-Type: application/json' \
-  -d '{"bind":"127.0.0.1:0"}'
+  -d '{"bind":"0.0.0.0:9100"}'
 ```
 
 That is a true in-process rebind. Port `0` asks the OS for a free port; the response shows the real address. Existing peer/trust/blocklist state is kept. `HORDE_MESH_BIND` remains only the startup default for the next process start.
+
+A bind of `127.0.0.1` / `::1` is loopback: another machine that dials it gets connection refused. Bind a reachable address before minting a cross-machine invite.
 
 ### Theme
 
@@ -254,7 +256,7 @@ curl -s http://127.0.0.1:8787/v1/admin/mesh/health \
 2. TTL in seconds (default 3600).
 3. Optional note → **Mint**.
 4. Copy the plaintext token **once** — it is not shown again.
-5. When mesh is bound, the response also includes a `horde://join?…` link and the UI shows a QR / copyable join URI (same invite; no protocol crypto change).
+5. The `horde://join?…` link and `mesh_addr` advertise a **reachable** mesh host:port. If the listener is `0.0.0.0` or `::`, the invite uses this host’s LAN/routable IP, not the unspecified address. Loopback (`127.0.0.1` / `::1`) and unbound mesh **refuse** mint unless you check **Local-only invite** (API: `"local_only": true`) for a same-machine join. The UI does not invent a localhost join URI from the bind fields.
 6. The UI shows an **expiry countdown** from `expires_at`. **Renew (re-mint)** mints a fresh invite with the same purpose/TTL (plaintext shown once again).
 
 ```bash
@@ -264,12 +266,21 @@ curl -s -X POST http://127.0.0.1:8787/v1/admin/invites \
   -d '{"purpose":"mesh_join","ttl_secs":3600,"note":"lab peer"}'
 ```
 
+Same-machine only (mesh may stay on loopback):
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/v1/admin/invites \
+  -H "Authorization: Bearer <api_key>" \
+  -H 'Content-Type: application/json' \
+  -d '{"purpose":"mesh_join","ttl_secs":3600,"local_only":true}'
+```
+
 ### Join with an invite
 
 On the joining node (**Nodes → Join with invite**):
 
 1. Paste a `horde://join?…` link (or fill peer mesh address + token).
-2. Peer mesh address is the inviter’s mesh bind, not the HTTP bind.
+2. Peer mesh address is the inviter’s advertised mesh address from the join URI (`mesh_addr`), not the HTTP bind. Use a LAN/routable IP for another machine — `127.0.0.1` only works when both nodes share one host.
 3. **Join**.
 
 ```bash

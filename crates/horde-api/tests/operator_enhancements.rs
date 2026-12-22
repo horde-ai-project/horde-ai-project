@@ -25,8 +25,7 @@ async fn json_body(res: axum::response::Response) -> serde_json::Value {
 
 #[tokio::test]
 async fn timeline_drain_diagnostics_export_and_help() {
-    let data_dir =
-        std::env::temp_dir().join(format!("horde-enh-test-{}", uuid::Uuid::new_v4()));
+    let data_dir = std::env::temp_dir().join(format!("horde-enh-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&data_dir).unwrap();
     let (app, state, api_key) = build_app(test_config(data_dir.clone()))
         .await
@@ -139,7 +138,7 @@ async fn timeline_drain_diagnostics_export_and_help() {
                 .header("Authorization", format!("Bearer {api_key}"))
                 .header("Content-Type", "application/json")
                 .body(Body::from(
-                    br#"{"purpose":"mesh_join","ttl_secs":600}"#.as_slice(),
+                    br#"{"purpose":"mesh_join","ttl_secs":600,"local_only":true}"#.as_slice(),
                 ))
                 .unwrap(),
         )
@@ -176,7 +175,11 @@ async fn timeline_drain_diagnostics_export_and_help() {
         .unwrap();
     assert_eq!(diag.status(), StatusCode::OK);
     let checks = json_body(diag).await;
-    assert!(checks["checks"].as_array().unwrap().iter().any(|c| c["id"] == "api_key"));
+    assert!(checks["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["id"] == "api_key"));
 
     let health = app
         .clone()

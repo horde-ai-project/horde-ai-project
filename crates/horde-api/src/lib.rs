@@ -4,9 +4,14 @@
 //! separate bind (`HORDE_MESH_BIND`) and never carries admin traffic.
 //! Static operator UI assets live under `/ui` (see repo `ui/`).
 
+mod advertise;
 mod auth;
 mod error;
 mod routes;
+
+pub use advertise::{
+    advertise_mesh_addr, detect_host_ip, is_non_routable_advertise, AdvertiseError,
+};
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
