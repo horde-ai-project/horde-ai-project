@@ -139,7 +139,7 @@ impl PhysicalServer {
         let Some(data_dir) = &self.data_dir else {
             anyhow::bail!("adapter settings require a data directory");
         };
-        let settings = normalize_update(&update)?;
+        let settings = normalize_update(data_dir, &update)?;
         apply_node_config(&settings, &update)?;
         save_comfy_settings(data_dir, &settings)?;
         *adapter.write().await = settings;

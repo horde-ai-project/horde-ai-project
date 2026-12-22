@@ -487,7 +487,7 @@ Leave the key field blank to keep the current local key. The page reports only w
 curl -s http://127.0.0.1:8787/v1/admin/adapters -H "Authorization: Bearer <api_key>"
 ```
 
-Until the first save, environment values seed the form. After a save, settings persist in the data directory and apply without a process restart. See the ComfyUI notes in the repository docs.
+Until the first save, environment values seed the form. After a save, settings persist in the data directory and apply without a process restart. Directory settings must be absolute paths inside the Horde data directory, the process directory, the user profile, or `HORDE_ADAPTER_PATH_ROOTS`. `..` is rejected. See the ComfyUI notes in the repository docs.
 
 ---
 

@@ -5,7 +5,7 @@
 //! gitignored local config when the operator names that install directory.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use horde_protocol::ModelFingerprint;
@@ -131,11 +131,14 @@ pub fn load_comfy_settings(data_dir: &Path) -> (ComfyUiAdapterSettings, &'static
     if let Ok(text) = fs::read_to_string(&path) {
         if let Ok(file) = serde_json::from_str::<AdapterFile>(&text) {
             if let Some(settings) = file.comfyui {
-                return (settings, "saved");
+                return (sanitize_loaded_settings(data_dir, settings), "saved");
             }
         }
     }
-    (ComfyUiAdapterSettings::from_env(), "environment")
+    (
+        sanitize_loaded_settings(data_dir, ComfyUiAdapterSettings::from_env()),
+        "environment",
+    )
 }
 
 pub fn save_comfy_settings(data_dir: &Path, settings: &ComfyUiAdapterSettings) -> Result<()> {
@@ -148,25 +151,22 @@ pub fn save_comfy_settings(data_dir: &Path, settings: &ComfyUiAdapterSettings) -
     Ok(())
 }
 
-pub fn normalize_update(update: &ComfyUiAdapterUpdate) -> Result<ComfyUiAdapterSettings> {
+pub fn normalize_update(
+    data_dir: &Path,
+    update: &ComfyUiAdapterUpdate,
+) -> Result<ComfyUiAdapterSettings> {
     let comfyui_url = normalize_loopback_url(&update.comfyui_url, "ComfyUI URL")?;
     let horde_base_url = normalize_loopback_url(&update.horde_base_url, "Horde base URL")?;
-    let models_dir = update.models_dir.trim().to_string();
-    let custom_nodes_dir = update.custom_nodes_dir.trim().to_string();
-    let output_dir = update.output_dir.trim().to_string();
-    let node_install_dir = update.node_install_dir.trim().to_string();
-    if !models_dir.is_empty() && !Path::new(&models_dir).is_dir() {
-        bail!("models directory does not exist");
-    }
-    if !custom_nodes_dir.is_empty() && !Path::new(&custom_nodes_dir).is_dir() {
-        bail!("custom nodes directory does not exist");
-    }
+    let roots = allowed_roots(data_dir);
+    let models_dir = confine_existing_dir(&update.models_dir, &roots, "models directory")?;
+    let custom_nodes_dir =
+        confine_existing_dir(&update.custom_nodes_dir, &roots, "custom nodes directory")?;
+    let node_install_dir =
+        confine_existing_dir(&update.node_install_dir, &roots, "node install directory")?;
     if !node_install_dir.is_empty() {
         resolve_node_dir(&node_install_dir)?;
     }
-    if !output_dir.is_empty() {
-        fs::create_dir_all(&output_dir).context("create output directory")?;
-    }
+    let output_dir = confine_output_dir(&update.output_dir, &roots)?;
     Ok(ComfyUiAdapterSettings {
         enabled: update.enabled,
         comfyui_url,
@@ -221,10 +221,13 @@ pub async fn comfy_status(
     source: &'static str,
 ) -> ComfyUiAdapterStatus {
     let comfy = probe_comfy(&settings.comfyui_url).await;
-    let models = nonempty(&settings.models_dir)
+    let roots = allowed_roots(data_dir);
+    let models = confine_existing_dir(&settings.models_dir, &roots, "models directory")
+        .ok()
+        .filter(|dir| !dir.is_empty())
         .map(|dir| {
             scan_model_fingerprints(
-                Path::new(dir),
+                Path::new(&dir),
                 Some(&data_dir.join("capability-hash-cache.json")),
             )
         })
@@ -277,6 +280,177 @@ fn write_node_local_config(
     let json = serde_json::to_string_pretty(&value)?;
     fs::write(&path, json).context("write ComfyUI node local config")?;
     Ok(())
+}
+
+fn sanitize_loaded_settings(
+    data_dir: &Path,
+    mut settings: ComfyUiAdapterSettings,
+) -> ComfyUiAdapterSettings {
+    let roots = allowed_roots(data_dir);
+    settings.models_dir = confine_existing_dir(&settings.models_dir, &roots, "models directory")
+        .unwrap_or_default();
+    settings.custom_nodes_dir =
+        confine_existing_dir(&settings.custom_nodes_dir, &roots, "custom nodes directory")
+            .unwrap_or_default();
+    settings.node_install_dir =
+        confine_existing_dir(&settings.node_install_dir, &roots, "node install directory")
+            .unwrap_or_default();
+    settings.output_dir = confine_existing_dir(&settings.output_dir, &roots, "output directory")
+        .unwrap_or_default();
+    settings
+}
+
+fn allowed_roots(data_dir: &Path) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    push_root(&mut roots, data_dir);
+    if let Ok(cwd) = std::env::current_dir() {
+        push_root(&mut roots, &cwd);
+    }
+    for key in ["USERPROFILE", "HOME", "LOCALAPPDATA"] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.trim().is_empty() {
+                push_root(&mut roots, Path::new(value.trim()));
+            }
+        }
+    }
+    if let Ok(extra) = std::env::var("HORDE_ADAPTER_PATH_ROOTS") {
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        for part in extra.split(sep) {
+            let part = part.trim();
+            if !part.is_empty() {
+                push_root(&mut roots, Path::new(part));
+            }
+        }
+    }
+    roots
+}
+
+fn push_root(roots: &mut Vec<PathBuf>, path: &Path) {
+    if let Ok(canonical) = path.canonicalize() {
+        if canonical.is_dir() && !roots.iter().any(|root| root == &canonical) {
+            roots.push(canonical);
+        }
+    }
+}
+
+fn confine_existing_dir(raw: &str, roots: &[PathBuf], label: &str) -> Result<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    reject_traversal(raw, label)?;
+    let requested = PathBuf::from(raw);
+    if !requested.is_absolute() {
+        bail!("{label} must be an absolute path");
+    }
+    let canonical = requested
+        .canonicalize()
+        .with_context(|| format!("{label} does not exist"))?;
+    if !canonical.is_dir() {
+        bail!("{label} is not a directory");
+    }
+    if !roots.iter().any(|root| path_is_within(&canonical, root)) {
+        bail!("{label} is outside the allowed roots");
+    }
+    Ok(display_path(&canonical))
+}
+
+fn confine_output_dir(raw: &str, roots: &[PathBuf]) -> Result<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    reject_traversal(raw, "output directory")?;
+    let requested = PathBuf::from(raw);
+    if !requested.is_absolute() {
+        bail!("output directory must be an absolute path");
+    }
+    let confined = if requested.exists() {
+        let canonical = requested
+            .canonicalize()
+            .context("output directory could not be resolved")?;
+        if !canonical.is_dir() {
+            bail!("output directory is not a directory");
+        }
+        canonical
+    } else {
+        confine_new_dir(&requested, roots)?
+    };
+    if !roots.iter().any(|root| path_is_within(&confined, root)) {
+        bail!("output directory is outside the allowed roots");
+    }
+    // Create only the already confined path.
+    fs::create_dir_all(&confined).context("create output directory")?;
+    let canonical = confined
+        .canonicalize()
+        .context("output directory could not be resolved")?;
+    if !roots.iter().any(|root| path_is_within(&canonical, root)) {
+        bail!("output directory is outside the allowed roots");
+    }
+    Ok(display_path(&canonical))
+}
+
+fn confine_new_dir(requested: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
+    let mut missing = Vec::new();
+    let mut cursor = requested.to_path_buf();
+    while !cursor.exists() {
+        let name = cursor
+            .file_name()
+            .ok_or_else(|| anyhow!("output directory is outside the allowed roots"))?
+            .to_os_string();
+        missing.push(name);
+        cursor = cursor
+            .parent()
+            .ok_or_else(|| anyhow!("output directory is outside the allowed roots"))?
+            .to_path_buf();
+    }
+    let mut confined = cursor
+        .canonicalize()
+        .context("output directory parent could not be resolved")?;
+    if !roots.iter().any(|root| path_is_within(&confined, root)) {
+        bail!("output directory is outside the allowed roots");
+    }
+    for name in missing.into_iter().rev() {
+        confined.push(name);
+    }
+    Ok(confined)
+}
+
+fn reject_traversal(raw: &str, label: &str) -> Result<()> {
+    if raw.contains('\0') {
+        bail!("{label} is not a valid path");
+    }
+    let path = Path::new(raw);
+    if path.components().any(|component| matches!(component, Component::ParentDir)) {
+        bail!("{label} must not contain path traversal");
+    }
+    Ok(())
+}
+
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    let mut path_components = path.components();
+    for root_component in root.components() {
+        match path_components.next() {
+            Some(component) if components_equal(component, root_component) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn components_equal(left: Component<'_>, right: Component<'_>) -> bool {
+    if cfg!(windows) {
+        left.as_os_str().eq_ignore_ascii_case(right.as_os_str())
+    } else {
+        left == right
+    }
+}
+
+fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    text.strip_prefix(r"\\?\")
+        .unwrap_or(text.as_ref())
+        .to_string()
 }
 
 fn resolve_node_dir(raw: &str) -> Result<PathBuf> {
@@ -345,7 +519,47 @@ mod tests {
             api_key: None,
             clear_api_key: false,
         };
-        assert!(normalize_update(&update).is_err());
+        let dir = std::env::temp_dir().join(format!("horde-adapter-url-{}", uuid_like()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(normalize_update(&dir, &update).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_paths_outside_allowed_roots() {
+        let dir = std::env::temp_dir().join(format!("horde-adapter-path-{}", uuid_like()));
+        let models = dir.join("models");
+        fs::create_dir_all(&models).unwrap();
+        let mut update = ComfyUiAdapterUpdate {
+            enabled: true,
+            comfyui_url: DEFAULT_COMFY_URL.into(),
+            models_dir: models.to_string_lossy().into_owned(),
+            custom_nodes_dir: String::new(),
+            horde_base_url: DEFAULT_HORDE_URL.into(),
+            output_dir: String::new(),
+            node_install_dir: String::new(),
+            api_key: None,
+            clear_api_key: false,
+        };
+        let saved = normalize_update(&dir, &update).unwrap();
+        assert!(Path::new(&saved.models_dir).is_dir());
+
+        update.models_dir = format!("{}\\..\\models", models.display());
+        if !cfg!(windows) {
+            update.models_dir = format!("{}/../models", models.display());
+        }
+        assert!(normalize_update(&dir, &update).is_err());
+
+        let outside = if cfg!(windows) {
+            PathBuf::from(r"C:\Windows")
+        } else {
+            PathBuf::from("/usr")
+        };
+        if outside.is_dir() {
+            update.models_dir = outside.to_string_lossy().into_owned();
+            assert!(normalize_update(&dir, &update).is_err());
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn uuid_like() -> u128 {

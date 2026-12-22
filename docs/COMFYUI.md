@@ -51,6 +51,8 @@ The peer must already have the workflow nodes and the pinned checkpoint. Empty `
 
 Until the first save, environment values seed the page: `HORDE_COMFYUI_URL`, `HORDE_COMFYUI_MODELS`, `HORDE_COMFYUI_CUSTOM_NODES`, `HORDE_BASE_URL`, and `HORDE_COMFY_OUTPUT`. After a save, `{data_dir}/adapters.json` is the source of truth. That file never stores the studio API key. ComfyUI and Horde URLs must be `http` loopback.
 
+Directory settings must be absolute paths with no `..` segments. They must stay inside the Horde data directory, the process directory, the user profile, or an extra root listed in `HORDE_ADAPTER_PATH_ROOTS` (`;` on Windows, `:` elsewhere). Paths outside those roots are rejected.
+
 The stub executor still rejects `video_generate` (CI). Disabling the adapter also stops video advertisement and execution.
 
 ## Artifact

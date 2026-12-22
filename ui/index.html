@@ -536,7 +536,7 @@
 
         <article class="block">
           <h2>ComfyUI</h2>
-          <p class="note">Peer execution talks only to loopback ComfyUI. The custom node talks only to loopback Horde. The studio API key is write-only: leave the key field blank to keep the current local key. Workflow JSON must not contain the key.</p>
+          <p class="note">Peer execution talks only to loopback ComfyUI. The custom node talks only to loopback Horde. Directory settings must be absolute paths inside the Horde data directory, the process directory, the user profile, or <code>HORDE_ADAPTER_PATH_ROOTS</code>. Path traversal is rejected. The studio API key is write-only: leave the key field blank to keep the current local key. Workflow JSON must not contain the key.</p>
           <p id="adapter-status" class="note">Save an API key, then open this page.</p>
           <form id="adapter-comfy-form" class="form-grid">
             <label class="check span-2">
