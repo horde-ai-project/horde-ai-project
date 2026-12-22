@@ -28,6 +28,9 @@ pub fn api_router(state: AppState) -> Router {
         // Admin
         .route("/v1/admin/status", get(admin_status))
         .route("/v1/admin/config", get(admin_config))
+        .route("/v1/admin/adapters", get(list_adapters))
+        .route("/v1/admin/adapters/comfyui", post(save_comfy_adapter))
+        .route("/v1/admin/adapters/comfyui/rescan", post(rescan_comfy_adapter))
         .route("/v1/admin/servers", get(list_servers))
         .route("/v1/admin/servers/:server_id/limits", post(set_limits))
         .route("/v1/admin/invites", get(list_invites).post(mint_invite))
@@ -145,6 +148,43 @@ async fn admin_config(
         cfg.mesh_enabled = false;
     }
     Json(cfg)
+}
+
+async fn list_adapters(
+    State(state): State<AppState>,
+    _auth: AdminAuth,
+) -> ApiResult<Json<Value>> {
+    let status = state
+        .head
+        .comfy_adapter_status()
+        .await
+        .map_err(|e| crate::error::ApiError::new(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({ "adapters": [status] })))
+}
+
+async fn save_comfy_adapter(
+    State(state): State<AppState>,
+    _auth: AdminAuth,
+    Json(body): Json<horde_node::ComfyUiAdapterUpdate>,
+) -> ApiResult<Json<horde_node::ComfyUiAdapterStatus>> {
+    let status = state
+        .head
+        .apply_comfy_adapter(body)
+        .await
+        .map_err(|e| crate::error::ApiError::new(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(status))
+}
+
+async fn rescan_comfy_adapter(
+    State(state): State<AppState>,
+    _auth: AdminAuth,
+) -> ApiResult<Json<horde_node::ComfyUiAdapterStatus>> {
+    let status = state
+        .head
+        .rescan_comfy_adapter()
+        .await
+        .map_err(|e| crate::error::ApiError::new(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(status))
 }
 
 async fn list_servers(

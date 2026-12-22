@@ -11,7 +11,10 @@ Copy `horde_mesh_video` into the ComfyUI `custom_nodes` directory on the **submi
 ## Secrets
 
 - Set `HORDE_API_KEY` in the ComfyUI process environment, **or**
-- Copy `horde_mesh_video.local.json.example` to `horde_mesh_video.local.json` and put the local studio key there.
+- Copy `horde_mesh_video.local.json.example` to `horde_mesh_video.local.json` and put the local studio key there, **or**
+- In the operator UI, open `http://127.0.0.1:8787/ui/`, paste the studio API key from the Horde startup log, and click **Save**. Click **Adapters**, edit the ComfyUI settings, click **Save adapter**, then click **Rescan models**. Set the custom node install directory and a write-only studio API key on that page. Horde writes `horde_mesh_video.local.json` and never returns the key. Directory paths must be absolute, must not contain `..`, and must stay inside the Horde data directory, the process directory, the user profile, or `HORDE_ADAPTER_PATH_ROOTS`.
+
+`HORDE_BASE_URL` and `HORDE_COMFY_OUTPUT` override the local file. The Adapters page edits the Horde base URL and artifact output directory, and writes them into the local file when the install directory is set.
 
 Do not put the API key, invite token, or passphrase in the workflow JSON. The node refuses to run without a local key. `horde_mesh_video.local.json` is gitignored.
 

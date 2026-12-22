@@ -68,6 +68,42 @@ paths:
                 $ref: "#/components/schemas/CollectiveStatus"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /v1/admin/adapters:
+    get:
+      tags: [admin]
+      summary: List adapter settings for the operator UI
+      description: |
+        Returns ComfyUI adapter settings, reachability, and model fingerprints.
+        Never returns the studio API key. `api_key_configured` is a boolean only.
+      responses:
+        "200":
+          description: Adapter list
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/admin/adapters/comfyui:
+    post:
+      tags: [admin]
+      summary: Save ComfyUI adapter settings
+      description: |
+        Loopback-only ComfyUI URL and Horde base URL. Optional write-only `api_key`
+        is stored only in the gitignored custom-node local config when
+        `node_install_dir` is set. The response never includes the key.
+      responses:
+        "200":
+          description: Updated adapter status
+        "400":
+          description: Invalid URL, missing directory, or key write refused
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/admin/adapters/comfyui/rescan:
+    post:
+      tags: [admin]
+      summary: Rescan ComfyUI model fingerprints
+      responses:
+        "200":
+          description: Adapter status after rescan
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /v1/admin/config:
     get:
       tags: [admin]

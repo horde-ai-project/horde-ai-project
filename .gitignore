@@ -11,6 +11,7 @@ horde-data*/
 .env.*
 !.env.example
 **/horde_mesh_video.local.json
+**/adapters.json
 **/capability-hash-cache.json
 *.pem
 *.key

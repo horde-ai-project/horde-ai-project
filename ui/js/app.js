@@ -262,6 +262,7 @@ function switchPanel(name) {
     refreshHost();
     refreshDrain();
   }
+  if (name === "adapters") refreshAdapters();
 }
 
 function loadTemplates() {
@@ -859,6 +860,43 @@ function wireForms() {
   });
 
   $("#host-refresh").addEventListener("click", refreshHost);
+
+  $("#adapter-comfy-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const out = $("#adapter-out");
+    try {
+      const body = adapterFormBody();
+      const saved = await api("/v1/admin/adapters/comfyui", { method: "POST", body });
+      $("#adapter-api-key").value = "";
+      $("#adapter-clear-key").checked = false;
+      renderAdapter(saved);
+      if (out) {
+        out.hidden = false;
+        out.textContent = "Adapter settings saved.";
+      }
+    } catch (err) {
+      if (out) {
+        out.hidden = false;
+        out.textContent = String(err.message || err);
+      }
+    }
+  });
+  $("#adapter-rescan")?.addEventListener("click", async () => {
+    const out = $("#adapter-out");
+    try {
+      const saved = await api("/v1/admin/adapters/comfyui/rescan", { method: "POST", body: {} });
+      renderAdapter(saved);
+      if (out) {
+        out.hidden = false;
+        out.textContent = "Model fingerprints rescanned.";
+      }
+    } catch (err) {
+      if (out) {
+        out.hidden = false;
+        out.textContent = String(err.message || err);
+      }
+    }
+  });
 
   async function applyMeshBind(inputEl, outEl) {
     const bind = inputEl.value.trim();
@@ -1462,6 +1500,81 @@ function schedulePolling() {
     if (active.id === "panel-host") refreshDrain();
     clearThrottleIfIdle();
   }, interval);
+}
+
+function adapterFormBody() {
+  const key = ($("#adapter-api-key")?.value || "").trim();
+  const body = {
+    enabled: Boolean($("#adapter-enabled")?.checked),
+    comfyui_url: ($("#adapter-comfy-url")?.value || "").trim(),
+    horde_base_url: ($("#adapter-horde-url")?.value || "").trim(),
+    models_dir: ($("#adapter-models-dir")?.value || "").trim(),
+    custom_nodes_dir: ($("#adapter-custom-nodes")?.value || "").trim(),
+    output_dir: ($("#adapter-output-dir")?.value || "").trim(),
+    node_install_dir: ($("#adapter-node-dir")?.value || "").trim(),
+    clear_api_key: Boolean($("#adapter-clear-key")?.checked),
+  };
+  if (key) body.api_key = key;
+  return body;
+}
+
+function renderAdapter(adapter) {
+  if (!adapter) return;
+  const settings = adapter.settings || {};
+  if ($("#adapter-enabled")) $("#adapter-enabled").checked = Boolean(settings.enabled);
+  if ($("#adapter-comfy-url")) $("#adapter-comfy-url").value = settings.comfyui_url || "";
+  if ($("#adapter-horde-url")) $("#adapter-horde-url").value = settings.horde_base_url || "";
+  if ($("#adapter-models-dir")) $("#adapter-models-dir").value = settings.models_dir || "";
+  if ($("#adapter-custom-nodes")) $("#adapter-custom-nodes").value = settings.custom_nodes_dir || "";
+  if ($("#adapter-output-dir")) $("#adapter-output-dir").value = settings.output_dir || "";
+  if ($("#adapter-node-dir")) $("#adapter-node-dir").value = settings.node_install_dir || "";
+  const reachable = adapter.comfyui_reachable ? "reachable" : "not reachable";
+  const version = adapter.comfyui_version ? ` · ${adapter.comfyui_version}` : "";
+  const source = adapter.settings_source === "saved" ? "saved settings" : "environment defaults";
+  const status = $("#adapter-status");
+  if (status) {
+    status.textContent = `${settings.enabled ? "Enabled" : "Disabled"} · ComfyUI ${reachable}${version} · ${source}`;
+  }
+  const keyState = $("#adapter-key-state");
+  if (keyState) {
+    keyState.textContent = adapter.api_key_configured
+      ? "A studio API key is stored in the custom node local config. The key is not shown."
+      : "No custom-node API key is stored. Set HORDE_API_KEY in the ComfyUI process, or save a key here after naming the node install directory.";
+  }
+  const tbody = $("#adapter-models-table tbody");
+  if (tbody) {
+    const rows = adapter.models || [];
+    tbody.innerHTML = rows.length
+      ? rows
+          .map(
+            (m) => `<tr><td>${escapeHtml(m.model_id || "")}</td><td>${escapeHtml(m.revision_hash || "")}</td><td>${escapeHtml(m.precision || "")}</td></tr>`
+          )
+          .join("")
+      : `<tr><td colspan="3">No fingerprints yet. Set a models directory and rescan.</td></tr>`;
+  }
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function refreshAdapters() {
+  const status = $("#adapter-status");
+  if (!getKey()) {
+    if (status) status.textContent = "Save an API key, then open this page.";
+    return;
+  }
+  try {
+    const data = await api("/v1/admin/adapters");
+    const adapter = (data.adapters || []).find((item) => item.id === "comfyui") || (data.adapters || [])[0];
+    renderAdapter(adapter);
+  } catch (err) {
+    if (status) status.textContent = String(err.message || err);
+  }
 }
 
 initThemes();

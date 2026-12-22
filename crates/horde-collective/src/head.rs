@@ -497,6 +497,30 @@ impl CollectiveHead {
         self.status().await.members
     }
 
+    async fn head_server(&self) -> anyhow::Result<Arc<PhysicalServer>> {
+        self.members
+            .read()
+            .await
+            .get(&self.head_server_id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("head server missing"))
+    }
+
+    pub async fn comfy_adapter_status(&self) -> anyhow::Result<horde_node::ComfyUiAdapterStatus> {
+        self.head_server().await?.comfy_adapter_status().await
+    }
+
+    pub async fn apply_comfy_adapter(
+        &self,
+        update: horde_node::ComfyUiAdapterUpdate,
+    ) -> anyhow::Result<horde_node::ComfyUiAdapterStatus> {
+        self.head_server().await?.apply_comfy_adapter(update).await
+    }
+
+    pub async fn rescan_comfy_adapter(&self) -> anyhow::Result<horde_node::ComfyUiAdapterStatus> {
+        self.head_server().await?.rescan_comfy_adapter().await
+    }
+
     pub async fn set_server_limits(
         &self,
         server_id: &str,
