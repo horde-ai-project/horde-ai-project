@@ -10,10 +10,14 @@ use serde::Serialize;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
+use crate::adapters::{
+    apply_node_config, comfy_status, load_comfy_settings, normalize_update, save_comfy_settings,
+    ComfyUiAdapterSettings, ComfyUiAdapterStatus, ComfyUiAdapterUpdate,
+};
 use crate::comfy_executor::{read_artifact_file, ComfyUiExecutor};
 use crate::executor::{GpuExecutor, StubExecutor};
 use crate::keystore::IdentityKeys;
-use crate::probe::{build_capability, ProbeConfig};
+use crate::probe::build_capability;
 
 /// Snapshot returned to the collective admin API.
 #[derive(Clone, Debug, Serialize)]
@@ -34,7 +38,8 @@ pub struct PhysicalServer {
     capability: RwLock<CapabilityAdvert>,
     executor: StubExecutor,
     data_dir: Option<PathBuf>,
-    probe: Option<ProbeConfig>,
+    adapter: Option<RwLock<ComfyUiAdapterSettings>>,
+    adapter_source: RwLock<&'static str>,
     busy: RwLock<bool>,
     draining: RwLock<bool>,
 }
@@ -53,7 +58,8 @@ impl PhysicalServer {
             capability: RwLock::new(capability),
             executor: StubExecutor,
             data_dir: None,
-            probe: None,
+            adapter: None,
+            adapter_source: RwLock::new("environment"),
             busy: RwLock::new(false),
             draining: RwLock::new(false),
         }
@@ -67,7 +73,9 @@ impl PhysicalServer {
         data_dir: PathBuf,
     ) -> Self {
         let mut server = Self::new(server_id, hostname, identity);
-        server.probe = Some(ProbeConfig::from_env(&data_dir));
+        let (settings, source) = load_comfy_settings(&data_dir);
+        server.adapter = Some(RwLock::new(settings));
+        server.adapter_source = RwLock::new(source);
         server.data_dir = Some(data_dir);
         server
     }
@@ -85,9 +93,14 @@ impl PhysicalServer {
     }
 
     pub async fn refresh_capability(&self) -> CapabilityAdvert {
-        let Some(cfg) = &self.probe else {
+        let Some(adapter) = &self.adapter else {
             return self.capability.read().await.clone();
         };
+        let Some(data_dir) = &self.data_dir else {
+            return self.capability.read().await.clone();
+        };
+        let settings = adapter.read().await.clone();
+        let cfg = settings.probe_config(data_dir);
         let limits = self.limits.read().await.clone();
         let busy = *self.busy.read().await;
         let draining = *self.draining.read().await;
@@ -97,11 +110,47 @@ impl PhysicalServer {
             limits.accept_network_jobs && limits.enabled,
             draining,
             busy,
-            cfg,
+            &cfg,
         )
         .await;
         *self.capability.write().await = cap.clone();
         cap
+    }
+
+    pub async fn comfy_adapter_status(&self) -> anyhow::Result<ComfyUiAdapterStatus> {
+        let Some(adapter) = &self.adapter else {
+            anyhow::bail!("adapter settings require a runtime server");
+        };
+        let Some(data_dir) = &self.data_dir else {
+            anyhow::bail!("adapter settings require a data directory");
+        };
+        let settings = adapter.read().await.clone();
+        let source = *self.adapter_source.read().await;
+        Ok(comfy_status(data_dir, &settings, source).await)
+    }
+
+    pub async fn apply_comfy_adapter(
+        &self,
+        update: ComfyUiAdapterUpdate,
+    ) -> anyhow::Result<ComfyUiAdapterStatus> {
+        let Some(adapter) = &self.adapter else {
+            anyhow::bail!("adapter settings require a runtime server");
+        };
+        let Some(data_dir) = &self.data_dir else {
+            anyhow::bail!("adapter settings require a data directory");
+        };
+        let settings = normalize_update(&update)?;
+        apply_node_config(&settings, &update)?;
+        save_comfy_settings(data_dir, &settings)?;
+        *adapter.write().await = settings;
+        *self.adapter_source.write().await = "saved";
+        let _ = self.refresh_capability().await;
+        self.comfy_adapter_status().await
+    }
+
+    pub async fn rescan_comfy_adapter(&self) -> anyhow::Result<ComfyUiAdapterStatus> {
+        let _ = self.refresh_capability().await;
+        self.comfy_adapter_status().await
     }
 
     pub async fn snapshot(&self) -> ServerSnapshot {
@@ -128,6 +177,10 @@ impl PhysicalServer {
 
     /// Whether this server may accept a job right now under hard caps + Phase C gates.
     pub async fn can_accept(&self, job: &JobRecord) -> ProtocolResult<()> {
+        let adapter_enabled = match &self.adapter {
+            Some(adapter) => adapter.read().await.enabled,
+            None => false,
+        };
         let limits = self.limits.read().await;
         if !limits.enabled {
             return Err(ProtocolError::LimitRejected("server disabled".into()));
@@ -165,9 +218,9 @@ impl PhysicalServer {
                 .as_ref()
                 .map(|r| r.executor == "comfyui")
                 .unwrap_or(false);
-            if !runtime_ok || self.data_dir.is_none() {
+            if !adapter_enabled || !runtime_ok || self.data_dir.is_none() {
                 return Err(ProtocolError::ResourceGate(
-                    "video_generate requires a loopback ComfyUI executor".into(),
+                    "video_generate requires an enabled loopback ComfyUI executor".into(),
                 ));
             }
         }
@@ -224,11 +277,16 @@ impl PhysicalServer {
                 "video_generate rejected by stub executor; requires CUDA/ROCm resource gate".into(),
             );
         };
-        let url = self
-            .probe
-            .as_ref()
-            .map(|p| p.comfy_url.clone())
-            .unwrap_or_else(|| "http://127.0.0.1:8188".into());
+        let (enabled, url) = match &self.adapter {
+            Some(adapter) => {
+                let settings = adapter.read().await;
+                (settings.enabled, settings.comfyui_url.clone())
+            }
+            None => (false, "http://127.0.0.1:8188".into()),
+        };
+        if !enabled {
+            return Err("ComfyUI adapter is disabled".into());
+        }
         ComfyUiExecutor::new(data_dir.clone(), url)
             .execute(job, &self.identity)
             .await

@@ -23,6 +23,7 @@
         <button type="button" class="nav-btn" data-panel="nodes">Nodes</button>
         <button type="button" class="nav-btn" data-panel="jobs">Jobs</button>
         <button type="button" class="nav-btn" data-panel="monitor">Monitor</button>
+        <button type="button" class="nav-btn" data-panel="adapters">Adapters</button>
         <a class="nav-btn nav-link" href="/ui/help/">Help</a>
       </nav>
       <div class="auth-bar">
@@ -522,6 +523,77 @@
             <button type="button" class="btn" id="mon-refresh">Refresh now</button>
             <button type="button" class="btn" id="mon-export-json">Export JSON</button>
             <button type="button" class="btn" id="mon-export-csv">Export CSV</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- ADAPTERS -->
+      <section id="panel-adapters" class="panel" aria-labelledby="adapters-title" hidden>
+        <header class="panel-head">
+          <h1 id="adapters-title">Adapters</h1>
+          <p>Configure studio adapters on this host. ComfyUI is the first adapter. Settings apply without putting secrets in a workflow.</p>
+        </header>
+
+        <article class="block">
+          <h2>ComfyUI</h2>
+          <p class="note">Peer execution talks only to loopback ComfyUI. The custom node talks only to loopback Horde. The studio API key is write-only: leave the key field blank to keep the current local key. Workflow JSON must not contain the key.</p>
+          <p id="adapter-status" class="note">Save an API key, then open this page.</p>
+          <form id="adapter-comfy-form" class="form-grid">
+            <label class="check span-2">
+              <input id="adapter-enabled" type="checkbox" />
+              Enable ComfyUI adapter
+            </label>
+            <label>
+              <span>ComfyUI URL</span>
+              <input id="adapter-comfy-url" type="url" spellcheck="false" placeholder="http://127.0.0.1:8188" />
+            </label>
+            <label>
+              <span>Horde base URL</span>
+              <input id="adapter-horde-url" type="url" spellcheck="false" placeholder="http://127.0.0.1:8787" />
+            </label>
+            <label class="span-2">
+              <span>Models directory</span>
+              <input id="adapter-models-dir" type="text" spellcheck="false" placeholder="Folder that contains checkpoints, diffusion_models, unet, loras, or vae" />
+            </label>
+            <label class="span-2">
+              <span>Custom nodes directory</span>
+              <input id="adapter-custom-nodes" type="text" spellcheck="false" placeholder="Optional ComfyUI custom_nodes folder on this peer" />
+            </label>
+            <label class="span-2">
+              <span>Artifact output directory</span>
+              <input id="adapter-output-dir" type="text" spellcheck="false" placeholder="Where the custom node saves finished video" />
+            </label>
+            <label class="span-2">
+              <span>Custom node install directory</span>
+              <input id="adapter-node-dir" type="text" spellcheck="false" placeholder="Path to horde_mesh_video, or the custom_nodes folder that contains it" />
+            </label>
+            <label class="span-2">
+              <span>Studio API key for the custom node</span>
+              <input id="adapter-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Leave blank to keep the current local key" />
+            </label>
+            <label class="check span-2">
+              <input id="adapter-clear-key" type="checkbox" />
+              Clear the stored custom-node API key
+            </label>
+            <div class="form-actions form-row">
+              <button type="submit" class="btn primary">Save adapter</button>
+              <button type="button" class="btn" id="adapter-rescan">Rescan models</button>
+            </div>
+          </form>
+          <p id="adapter-key-state" class="note"></p>
+          <pre id="adapter-out" class="out" hidden></pre>
+        </article>
+
+        <article class="block">
+          <h2>Model fingerprints</h2>
+          <p class="note">Copy <code>model_id</code> and <code>revision_hash</code> into the ComfyUI node. Horde does not download checkpoints.</p>
+          <div class="table-wrap">
+            <table id="adapter-models-table">
+              <thead>
+                <tr><th>Model ID</th><th>Revision hash</th><th>Precision</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
           </div>
         </article>
       </section>

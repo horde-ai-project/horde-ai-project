@@ -38,6 +38,14 @@ def _base_url() -> str:
     return (cfg or DEFAULT_BASE).rstrip("/")
 
 
+def _output_dir() -> Path:
+    env = os.environ.get("HORDE_COMFY_OUTPUT", "").strip()
+    if env:
+        return Path(env).resolve()
+    cfg = str(_local_config().get("output_dir", "")).strip()
+    return Path(cfg or ".").resolve()
+
+
 def _request(method: str, path: str, body: dict | None = None, raw: bool = False):
     key = _api_key()
     if not key:
@@ -159,7 +167,7 @@ class HordeMeshVideoSubmit:
                 f"Horde job {job_id} ended as {status.get('status')}: {status.get('error')}"
             )
         artifact = _request("GET", f"/v1/jobs/{job_id}/artifact", raw=True)
-        out_dir = Path(os.environ.get("HORDE_COMFY_OUTPUT", ".")).resolve()
+        out_dir = _output_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"horde-{job_id}.mp4"
         out_path.write_bytes(artifact)

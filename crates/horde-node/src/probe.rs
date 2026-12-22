@@ -21,6 +21,8 @@ use crate::loopback_http::{http_get, LoopbackEndpoint};
 
 #[derive(Clone, Debug, Default)]
 pub struct ProbeConfig {
+    /// When false, the adapter stays configured but is not advertised or executed.
+    pub enabled: bool,
     pub comfy_url: String,
     pub models_dir: Option<PathBuf>,
     pub custom_nodes_dir: Option<PathBuf>,
@@ -42,6 +44,7 @@ impl ProbeConfig {
             .map(PathBuf::from)
             .or_else(default_custom_nodes_dir);
         Self {
+            enabled: true,
             comfy_url,
             models_dir,
             custom_nodes_dir,
@@ -50,7 +53,7 @@ impl ProbeConfig {
     }
 }
 
-fn default_custom_nodes_dir() -> Option<PathBuf> {
+pub(crate) fn default_custom_nodes_dir() -> Option<PathBuf> {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         let desktop = PathBuf::from(&local)
             .join("Comfy-Desktop/ComfyUI-Installs/ComfyUI/ComfyUI/custom_nodes");
@@ -301,7 +304,11 @@ pub async fn build_capability(
     cfg: &ProbeConfig,
 ) -> CapabilityAdvert {
     let gpu = probe_gpu();
-    let comfy = probe_comfy(&cfg.comfy_url).await;
+    let comfy = if cfg.enabled {
+        probe_comfy(&cfg.comfy_url).await
+    } else {
+        ComfySnapshot::default()
+    };
     let mut cap = CapabilityAdvert::stub_local(server_id, hostname);
     cap.advert_schema = Some(CAPABILITY_SCHEMA_V2.into());
     cap.advertised_at = Some(chrono::Utc::now().to_rfc3339());
@@ -337,9 +344,11 @@ pub async fn build_capability(
         }
         cap.runtime = Some(runtime);
 
-        if let Some(dir) = &cfg.models_dir {
-            let hashed = scan_model_fingerprints(dir, cfg.hash_cache_path.as_deref());
-            cap.models.extend(hashed);
+        if cfg.enabled {
+            if let Some(dir) = &cfg.models_dir {
+                let hashed = scan_model_fingerprints(dir, cfg.hash_cache_path.as_deref());
+                cap.models.extend(hashed);
+            }
         }
 
         let video_ready = comfy.reachable

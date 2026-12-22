@@ -178,7 +178,7 @@ If `horde-api` is unreachable, an **API unreachable** banner appears and destruc
 
 ### First-run checklist
 
-On first open, a dismissible checklist tracks: save API key → bind mesh → mint invite → join → submit a job. Progress is stored in `localStorage` and can use join diagnostics. **Dismiss** hides it until you clear site data.
+On first open, a dismissible checklist tracks: save API key → bind mesh → mint invite → join → submit a job. Progress is stored in `localStorage` and can use join diagnostics. **Dismiss** hides the checklist until you clear site data.
 
 ### Extra API key
 
@@ -464,7 +464,34 @@ Local mode (no mesh) does not apply soft-reputation effects between peers.
 
 ---
 
-## 6. Help (bundled operations guide)
+## 6. Adapters panel
+
+**Adapters** configures studio adapters on this host. ComfyUI is the first adapter.
+
+Open `http://127.0.0.1:8787/ui/`, save the API key, then choose **Adapters**.
+
+On the ComfyUI form you can set:
+
+- Enablement
+- Loopback ComfyUI URL used by the peer executor
+- Models directory used to hash and advertise fingerprints
+- Optional custom-nodes directory
+- Loopback Horde base URL used by the custom node
+- Artifact output directory
+- Custom node install directory
+- A write-only studio API key for the custom node
+
+Leave the key field blank to keep the current local key. The page reports only whether a key is stored. **Rescan models** refreshes fingerprints. Copy `model_id` and `revision_hash` into the ComfyUI node. Do not put the API key in workflow JSON.
+
+```bash
+curl -s http://127.0.0.1:8787/v1/admin/adapters -H "Authorization: Bearer <api_key>"
+```
+
+Until the first save, environment values seed the form. After a save, settings persist in the data directory and apply without a process restart. See the ComfyUI notes in the repository docs.
+
+---
+
+## 7. Help (bundled operations guide)
 
 Open **Help** in the operator UI, or browse `http://127.0.0.1:8787/ui/help/`. The page serves this `OPERATIONS.md` so the guide travels with the binary (under `ui/help/`).
 

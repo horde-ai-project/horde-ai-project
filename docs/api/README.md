@@ -50,6 +50,9 @@ Admin/studio HTTP is **localhost / collective-only**. The invite-bounded mesh li
 |--------|------|-------------|
 | GET | `/v1/admin/status` | Collective overview + members (+ mesh status) |
 | GET | `/v1/admin/config` | Redacted runtime config (HTTP bind, data_dir, live `mesh_bind` / `mesh_enabled` — **never** passphrase) |
+| GET | `/v1/admin/adapters` | Adapter settings and ComfyUI status. Never returns the studio API key |
+| POST | `/v1/admin/adapters/comfyui` | Save ComfyUI adapter settings. Optional write-only `api_key`. URLs must be loopback |
+| POST | `/v1/admin/adapters/comfyui/rescan` | Rescan model fingerprints and refresh the capability advert |
 | GET | `/v1/admin/servers` | List physical servers |
 | POST | `/v1/admin/servers/{server_id}/limits` | Set GPU %, time window, disk, flags |
 | GET | `/v1/admin/support-matrix` | Workload gates (backends / VRAM / shardable) |

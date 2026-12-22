@@ -18,7 +18,7 @@ Each peer advertises:
 
 Adverts are sent after the invite handshake, pushed when capability changes, refreshed about every 30 seconds, and answered on `CapabilityQuery`. Before a mesh `video_generate` assignment, the submitter queries stale adverts.
 
-Model fingerprints are advertised only when `HORDE_COMFYUI_MODELS` points at a local models directory. Horde does not download checkpoints.
+Model fingerprints are advertised only when a models directory is set. Use **Adapters** in the operator UI, or `HORDE_COMFYUI_MODELS` before the first save. Horde does not download checkpoints.
 
 ## Match and no-match
 
@@ -45,11 +45,13 @@ The peer must already have the workflow nodes and the pinned checkpoint. Empty `
 
 1. Run Horde with mesh bound to a reachable address and invite-join.
 2. Enable the member and set `accept_network_jobs`.
-3. Run ComfyUI on `127.0.0.1:8188` (override with `HORDE_COMFYUI_URL`, loopback only).
-4. Set `HORDE_COMFYUI_MODELS` to the models directory so fingerprints can be hashed and advertised.
-5. Optionally set `HORDE_COMFYUI_CUSTOM_NODES`.
+3. Run ComfyUI on `127.0.0.1:8188`.
+4. Open the operator UI at `http://127.0.0.1:8787/ui/`, save the API key, and open **Adapters**.
+5. On the ComfyUI adapter, set the loopback ComfyUI URL, models directory, optional custom-nodes directory, Horde base URL, artifact output directory, and enablement. Save.
 
-The stub executor still rejects `video_generate` (CI).
+Until the first save, environment values seed the page: `HORDE_COMFYUI_URL`, `HORDE_COMFYUI_MODELS`, `HORDE_COMFYUI_CUSTOM_NODES`, `HORDE_BASE_URL`, and `HORDE_COMFY_OUTPUT`. After a save, `{data_dir}/adapters.json` is the source of truth. That file never stores the studio API key. ComfyUI and Horde URLs must be `http` loopback.
+
+The stub executor still rejects `video_generate` (CI). Disabling the adapter also stops video advertisement and execution.
 
 ## Artifact
 
@@ -57,7 +59,7 @@ The attested result `output` is metadata (artifact id, length, SHA-256). Bytes m
 
 ## Custom node
 
-See [`adapters/comfyui/README.md`](../adapters/comfyui/README.md). The studio API key stays in `HORDE_API_KEY` or a local config file. Placeholders only in docs: `<api_key>`.
+See [`adapters/comfyui/README.md`](../adapters/comfyui/README.md). The studio API key stays in `HORDE_API_KEY` or the gitignored local config file. The Adapters page can write that local file when the node install directory is set. The key is write-only and is never returned by the API. Placeholders only in docs: `<api_key>`. Do not put the key in workflow JSON.
 
 ## Out of scope
 
