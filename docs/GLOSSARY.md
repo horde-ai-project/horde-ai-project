@@ -41,6 +41,9 @@ Logical node head: one peer identity that may schedule across one or more physic
 **Collective join**  
 Invite purpose (`collective_join`) used for collective bookkeeping / redeem flows. Mesh soft-trust normally uses `mesh_join`.
 
+**Capability advert**  
+Snapshot a peer sends after invite handshake and on refresh: backend, VRAM, model fingerprints, Horde version, and (v2) ComfyUI runtime, work kinds, and whether the peer accepts network jobs.
+
 ---
 
 ## D–J

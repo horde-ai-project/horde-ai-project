@@ -7,13 +7,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use horde_mesh::{MeshHost, MeshService, MeshStatus};
-use horde_node::{EncryptedKeystore, IdentityKeys, PhysicalServer, ServerSnapshot};
+use horde_node::{
+    write_artifact_file, EncryptedKeystore, IdentityKeys, PhysicalServer, ServerSnapshot,
+};
 use horde_protocol::{
     BootstrapPeer, CapabilityAdvert, FairShareConfig, InvitePurpose, InviteRecord,
     InviteRedeemRequest, InviteTokenPlain, JobCreateRequest, JobId, JobRecord, JobResult,
-    JobRouting, JobStatus, JobTimelineEvent, LocalReputationLedger, MeshPeerInfo, PeerSoftScore,
-    ProtocolError, ProtocolResult, PublicDhtConfig, ResourceProofChallenge, ResourceProofResponse,
-    ResultDecision, ServerLimits, PROTOCOL_VERSION,
+    JobRouting, JobStatus, JobTimelineEvent, LocalReputationLedger, MeshPeerInfo, NoMatchCode,
+    PeerSoftScore, ProtocolError, ProtocolResult, PublicDhtConfig, ResourceProofChallenge,
+    ResourceProofResponse, ResultDecision, ServerLimits, VideoArtifactMeta, WorkKind,
+    PROTOCOL_VERSION,
 };
 use rand::{distributions::Alphanumeric, Rng};
 use serde::{Deserialize, Serialize};
@@ -114,10 +117,11 @@ impl CollectiveHead {
         let hostname = hostname.into();
         let head_server_id = format!("srv-{}", identity.node_id.fingerprint());
         let worker_keys = EncryptedKeystore::unlock(&keystore_path, passphrase)?;
-        let head_server = Arc::new(PhysicalServer::new(
+        let head_server = Arc::new(PhysicalServer::with_runtime(
             head_server_id.clone(),
             hostname,
             worker_keys,
+            data_dir.clone(),
         ));
 
         Ok(Arc::new(Self {
@@ -152,6 +156,9 @@ impl CollectiveHead {
         mesh.start().await?;
         let actual = mesh.bind_addr();
         *self.mesh.write().await = Some(mesh);
+        if let Some(head) = self.members.read().await.get(&self.head_server_id).cloned() {
+            let _ = head.refresh_capability().await;
+        }
         info!(%actual, "collective mesh enabled");
         Ok(())
     }
@@ -532,7 +539,13 @@ impl CollectiveHead {
             InvitePurpose::CollectiveJoin => {
                 let server_id = format!("srv-{}", random_token(8));
                 let keys = IdentityKeys::generate();
-                let server = Arc::new(PhysicalServer::new(server_id.clone(), req.claimant, keys));
+                let server = Arc::new(PhysicalServer::with_runtime(
+                    server_id.clone(),
+                    req.claimant,
+                    keys,
+                    self.data_dir.clone(),
+                ));
+                let _ = server.refresh_capability().await;
                 self.members
                     .write()
                     .await
@@ -739,8 +752,13 @@ impl CollectiveHead {
             JobRouting::Mesh => self.schedule_mesh(job, req).await,
             JobRouting::Auto => {
                 let members: Vec<_> = self.members.read().await.values().cloned().collect();
+                for m in &members {
+                    let _ = m.refresh_capability().await;
+                }
                 if pick_server(&members, &job).await.is_ok() {
                     self.schedule_local(job).await
+                } else if matches!(job.kind, WorkKind::VideoGenerate) {
+                    self.schedule_mesh(job, req).await
                 } else {
                     self.schedule_mesh(job, req).await
                 }
@@ -750,6 +768,9 @@ impl CollectiveHead {
 
     async fn schedule_local(self: &Arc<Self>, mut job: JobRecord) -> ProtocolResult<JobRecord> {
         let members: Vec<_> = self.members.read().await.values().cloned().collect();
+        for m in &members {
+            let _ = m.refresh_capability().await;
+        }
         let server = pick_server(&members, &job).await?;
         job.push_timeline(
             JobTimelineEvent::new(JobStatus::Scheduled)
@@ -790,10 +811,10 @@ impl CollectiveHead {
         req: JobCreateRequest,
     ) -> ProtocolResult<JobRecord> {
         let mesh = self.mesh.read().await;
-        let mesh = mesh
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| ProtocolError::Other("mesh not enabled".into()))?;
+        let mesh = mesh.as_ref().cloned().ok_or_else(|| ProtocolError::NoMeshMatch {
+            code: NoMatchCode::MeshNotEnabled.as_str().into(),
+            detail: "mesh not enabled".into(),
+        })?;
         let peer_id = mesh.find_capable_peer(&req).await?;
         job.push_timeline(
             JobTimelineEvent::new(JobStatus::Scheduled)
@@ -876,6 +897,7 @@ impl CollectiveHead {
                         }
                         return;
                     }
+                    let result_for_fetch = result.clone();
                     if let Some(j) = jobs.get_mut(&job_id) {
                         j.result = Some(result);
                         j.error = None;
@@ -884,6 +906,24 @@ impl CollectiveHead {
                             JobTimelineEvent::new(JobStatus::Succeeded).with_peer(peer_id.clone()),
                         );
                     }
+                    drop(jobs);
+                    if matches!(current.kind, WorkKind::VideoGenerate) {
+                        if let Err(err) = head
+                            .fetch_and_store_artifact(&peer_id, job_id, &result_for_fetch)
+                            .await
+                        {
+                            let mut jobs = head.jobs.write().await;
+                            if let Some(j) = jobs.get_mut(&job_id) {
+                                j.error = Some(err.to_string());
+                                j.push_timeline(
+                                    JobTimelineEvent::new(JobStatus::Failed)
+                                        .with_peer(peer_id.clone())
+                                        .with_note(format!("artifact fetch failed: {err}")),
+                                );
+                            }
+                        }
+                    }
+                    return;
                 }
                 Err(err) => {
                     if let Some(j) = jobs.get_mut(&job_id) {
@@ -918,6 +958,54 @@ impl CollectiveHead {
         list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         list.truncate(cap);
         list
+    }
+
+    async fn fetch_and_store_artifact(
+        &self,
+        peer_id: &str,
+        job_id: JobId,
+        result: &JobResult,
+    ) -> ProtocolResult<()> {
+        let Some(meta) = VideoArtifactMeta::parse_from_output(&result.output) else {
+            return Ok(());
+        };
+        let mesh = self
+            .mesh
+            .read()
+            .await
+            .clone()
+            .ok_or_else(|| ProtocolError::Other("mesh not enabled".into()))?;
+        let bytes = mesh
+            .fetch_artifact(peer_id, job_id, &meta.artifact_id)
+            .await?;
+        write_artifact_file(
+            &self.data_dir,
+            &job_id.to_string(),
+            &meta.artifact_id,
+            &bytes,
+        )
+        .map_err(|e| ProtocolError::Other(e.to_string()))?;
+        Ok(())
+    }
+
+    pub async fn get_artifact(&self, id: &JobId) -> ProtocolResult<(VideoArtifactMeta, Vec<u8>)> {
+        let result = self.get_result(id).await?;
+        let meta = VideoArtifactMeta::parse_from_output(&result.output)
+            .ok_or(ProtocolError::ArtifactNotFound)?;
+        let members = self.members.read().await;
+        if let Some(head) = members.get(&self.head_server_id) {
+            if let Ok(bytes) = head.read_artifact(&id.to_string(), &meta.artifact_id) {
+                return Ok((meta, bytes));
+            }
+        }
+        drop(members);
+        let path_bytes = horde_node::read_artifact_file(
+            &self.data_dir,
+            &id.to_string(),
+            &meta.artifact_id,
+        )
+        .map_err(|_| ProtocolError::ArtifactNotFound)?;
+        Ok((meta, path_bytes))
     }
 
     pub async fn get_result(&self, id: &JobId) -> ProtocolResult<JobResult> {
@@ -1011,6 +1099,26 @@ impl MeshHost for CollectiveHead {
         CapabilityAdvert::stub_local(&self.head_server_id, "unknown")
     }
 
+    async fn refresh_capability(&self) -> CapabilityAdvert {
+        let members = self.members.read().await;
+        if let Some(head) = members.get(&self.head_server_id) {
+            return head.refresh_capability().await;
+        }
+        CapabilityAdvert::stub_local(&self.head_server_id, "unknown")
+    }
+
+    async fn read_local_artifact(
+        &self,
+        job_id: &str,
+        artifact_id: &str,
+    ) -> ProtocolResult<Vec<u8>> {
+        let members = self.members.read().await;
+        if let Some(head) = members.get(&self.head_server_id) {
+            return head.read_artifact(job_id, artifact_id);
+        }
+        Err(ProtocolError::ArtifactNotFound)
+    }
+
     async fn is_draining(&self) -> bool {
         self.draining_active()
     }
@@ -1035,6 +1143,9 @@ impl MeshHost for CollectiveHead {
             ));
         }
         let job = JobRecord::new(request)?;
+        for m in &eligible {
+            let _ = m.refresh_capability().await;
+        }
         let server = pick_server(&eligible, &job).await?;
         let finished = server.run_job(job).await;
         match finished.status {

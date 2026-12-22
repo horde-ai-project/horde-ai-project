@@ -1,15 +1,19 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::{Local, Timelike};
 use horde_protocol::{
     CapabilityAdvert, JobRecord, JobResult, JobStatus, ProtocolError, ProtocolResult, ServerLimits,
+    WorkKind,
 };
 use serde::Serialize;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
+use crate::comfy_executor::{read_artifact_file, ComfyUiExecutor};
 use crate::executor::{GpuExecutor, StubExecutor};
 use crate::keystore::IdentityKeys;
+use crate::probe::{build_capability, ProbeConfig};
 
 /// Snapshot returned to the collective admin API.
 #[derive(Clone, Debug, Serialize)]
@@ -29,9 +33,14 @@ pub struct PhysicalServer {
     limits: RwLock<ServerLimits>,
     capability: RwLock<CapabilityAdvert>,
     executor: StubExecutor,
+    data_dir: Option<PathBuf>,
+    probe: Option<ProbeConfig>,
+    busy: RwLock<bool>,
+    draining: RwLock<bool>,
 }
 
 impl PhysicalServer {
+    /// CI / test constructor: stub capability, stub executor.
     pub fn new(server_id: impl Into<String>, hostname: impl Into<String>, identity: IdentityKeys) -> Self {
         let server_id = server_id.into();
         let hostname = hostname.into();
@@ -43,11 +52,56 @@ impl PhysicalServer {
             limits: RwLock::new(ServerLimits::default()),
             capability: RwLock::new(capability),
             executor: StubExecutor,
+            data_dir: None,
+            probe: None,
+            busy: RwLock::new(false),
+            draining: RwLock::new(false),
         }
+    }
+
+    /// Runtime constructor: live GPU / ComfyUI probe when hardware is present.
+    pub fn with_runtime(
+        server_id: impl Into<String>,
+        hostname: impl Into<String>,
+        identity: IdentityKeys,
+        data_dir: PathBuf,
+    ) -> Self {
+        let mut server = Self::new(server_id, hostname, identity);
+        server.probe = Some(ProbeConfig::from_env(&data_dir));
+        server.data_dir = Some(data_dir);
+        server
     }
 
     pub fn node_fingerprint(&self) -> String {
         self.identity.node_id.fingerprint()
+    }
+
+    pub fn data_dir(&self) -> Option<&PathBuf> {
+        self.data_dir.as_ref()
+    }
+
+    pub async fn set_draining(&self, draining: bool) {
+        *self.draining.write().await = draining;
+    }
+
+    pub async fn refresh_capability(&self) -> CapabilityAdvert {
+        let Some(cfg) = &self.probe else {
+            return self.capability.read().await.clone();
+        };
+        let limits = self.limits.read().await.clone();
+        let busy = *self.busy.read().await;
+        let draining = *self.draining.read().await;
+        let cap = build_capability(
+            &self.server_id,
+            &self.hostname,
+            limits.accept_network_jobs && limits.enabled,
+            draining,
+            busy,
+            cfg,
+        )
+        .await;
+        *self.capability.write().await = cap.clone();
+        cap
     }
 
     pub async fn snapshot(&self) -> ServerSnapshot {
@@ -64,6 +118,7 @@ impl PhysicalServer {
         limits.validate()?;
         *self.limits.write().await = limits;
         info!(server_id = %self.server_id, "updated server limits");
+        let _ = self.refresh_capability().await;
         Ok(())
     }
 
@@ -104,6 +159,18 @@ impl PhysicalServer {
                 )));
             }
         }
+        if matches!(job.kind, WorkKind::VideoGenerate) {
+            let runtime_ok = cap
+                .runtime
+                .as_ref()
+                .map(|r| r.executor == "comfyui")
+                .unwrap_or(false);
+            if !runtime_ok || self.data_dir.is_none() {
+                return Err(ProtocolError::ResourceGate(
+                    "video_generate requires a loopback ComfyUI executor".into(),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -113,8 +180,22 @@ impl PhysicalServer {
                 .with_server(self.server_id.clone())
                 .with_note("local execute"),
         );
+        *self.busy.write().await = true;
+        let _ = self.refresh_capability().await;
 
-        match self.executor.execute(&job, &self.identity).await {
+        let outcome = if matches!(job.kind, WorkKind::VideoGenerate) {
+            self.execute_video(&job).await
+        } else {
+            self.executor
+                .execute(&job, &self.identity)
+                .await
+                .map_err(|e| e.to_string())
+        };
+
+        *self.busy.write().await = false;
+        let _ = self.refresh_capability().await;
+
+        match outcome {
             Ok(result) => {
                 job.result = Some(result);
                 job.error = None;
@@ -125,16 +206,40 @@ impl PhysicalServer {
             }
             Err(err) => {
                 warn!(job_id = %job.id, error = %err, "job failed");
-                job.error = Some(err.to_string());
+                job.error = Some(err.clone());
                 job.result = None::<JobResult>;
                 job.push_timeline(
                     horde_protocol::JobTimelineEvent::new(JobStatus::Failed)
                         .with_server(self.server_id.clone())
-                        .with_note(err.to_string()),
+                        .with_note(err),
                 );
             }
         }
         job
+    }
+
+    async fn execute_video(&self, job: &JobRecord) -> Result<JobResult, String> {
+        let Some(data_dir) = &self.data_dir else {
+            return Err(
+                "video_generate rejected by stub executor; requires CUDA/ROCm resource gate".into(),
+            );
+        };
+        let url = self
+            .probe
+            .as_ref()
+            .map(|p| p.comfy_url.clone())
+            .unwrap_or_else(|| "http://127.0.0.1:8188".into());
+        ComfyUiExecutor::new(data_dir.clone(), url)
+            .execute(job, &self.identity)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn read_artifact(&self, job_id: &str, artifact_id: &str) -> ProtocolResult<Vec<u8>> {
+        let Some(data_dir) = &self.data_dir else {
+            return Err(ProtocolError::ArtifactNotFound);
+        };
+        read_artifact_file(data_dir, job_id, artifact_id).map_err(|_| ProtocolError::ArtifactNotFound)
     }
 }
 
@@ -165,5 +270,33 @@ mod tests {
         let done = server.run_job(job).await;
         assert_eq!(done.status, JobStatus::Succeeded);
         assert!(done.result.unwrap().output.contains("echo=hi"));
+    }
+
+    #[tokio::test]
+    async fn stub_rejects_video_job() {
+        let keys = IdentityKeys::generate();
+        let server = Arc::new(PhysicalServer::new("srv-1", "localhost", keys));
+        let payload = serde_json::json!({
+            "schema": "horde.comfy.video.v1",
+            "workflow": {"1": {"class_type": "Stub"}},
+            "inputs": {"prompt": "x", "seed": 1},
+            "output": {"container": "mp4"}
+        })
+        .to_string();
+        let job = JobRecord::new(JobCreateRequest {
+            fingerprint: ModelFingerprint {
+                model_id: "stub/echo".into(),
+                revision_hash: "deadbeefcafebabe".into(),
+                tokenizer_revision: None,
+                precision: "fp16".into(),
+            },
+            kind: WorkKind::VideoGenerate,
+            payload,
+            requested_vram_mb: Some(16_000),
+            routing: Default::default(),
+            priority_hint: None,
+        })
+        .unwrap();
+        assert!(server.can_accept(&job).await.is_err());
     }
 }

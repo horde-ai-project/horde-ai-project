@@ -1,4 +1,5 @@
 /target
+/target-adapter-test
 /horde-data
 /horde-data-*
 horde-data*/
@@ -9,6 +10,8 @@ horde-data*/
 .env
 .env.*
 !.env.example
+**/horde_mesh_video.local.json
+**/capability-hash-cache.json
 *.pem
 *.key
 *.p12

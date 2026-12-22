@@ -61,6 +61,21 @@ pub enum MeshMessage {
         job_id: JobId,
         request: JobCreateRequest,
     },
+    ArtifactRequest {
+        job_id: JobId,
+        artifact_id: String,
+    },
+    ArtifactChunk {
+        job_id: JobId,
+        artifact_id: String,
+        offset: u64,
+        data_b64: String,
+        done: bool,
+    },
+    ArtifactMissing {
+        job_id: JobId,
+        artifact_id: String,
+    },
     JobDecline {
         job_id: JobId,
         reason: String,

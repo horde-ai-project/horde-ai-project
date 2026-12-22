@@ -67,6 +67,7 @@ pub fn api_router(state: AppState) -> Router {
         .route("/v1/jobs/:job_id", get(get_job))
         .route("/v1/jobs/:job_id/timeline", get(get_timeline))
         .route("/v1/jobs/:job_id/result", get(get_result))
+        .route("/v1/jobs/:job_id/artifact", get(get_artifact))
         .route("/v1/jobs/:job_id/cancel", post(cancel_job))
         .route("/v1/jobs/:job_id/accept", post(accept_result))
         .route("/v1/jobs/:job_id/reject", post(reject_result))
@@ -626,6 +627,28 @@ async fn get_result(
     Path(job_id): Path<Uuid>,
 ) -> ApiResult<Json<JobResult>> {
     Ok(Json(state.head.get_result(&JobId(job_id)).await?))
+}
+
+async fn get_artifact(
+    State(state): State<AppState>,
+    _auth: StudioAuth,
+    Path(job_id): Path<Uuid>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+    use axum::response::IntoResponse;
+    let (meta, bytes) = state.head.get_artifact(&JobId(job_id)).await?;
+    let mut response = bytes.into_response();
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        meta.content_type
+            .parse()
+            .unwrap_or_else(|_| "application/octet-stream".parse().unwrap()),
+    );
+    let filename = format!("horde-{}.{}", job_id, meta.container);
+    if let Ok(value) = format!("attachment; filename=\"{filename}\"").parse() {
+        response.headers_mut().insert(CONTENT_DISPOSITION, value);
+    }
+    Ok(response)
 }
 
 async fn cancel_job(
