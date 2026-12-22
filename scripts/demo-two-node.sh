@@ -149,7 +149,7 @@ auth_b() { curl -sf -H "Authorization: Bearer $KEY_B" -H 'Content-Type: applicat
 
 echo "==> minting mesh_join invite on A"
 INVITE_JSON="$(auth_a -X POST "http://$API_A/v1/admin/invites" \
-  -d '{"purpose":"mesh_join","ttl_secs":600,"note":"demo-node-b"}')"
+  -d '{"purpose":"mesh_join","ttl_secs":600,"note":"demo-node-b","local_only":true}')"
 TOKEN="$(echo "$INVITE_JSON" | jq -r '.token')"
 [[ -n "$TOKEN" && "$TOKEN" != "null" ]] || die "mint invite failed: $INVITE_JSON"
 echo "    token_id=$(echo "$INVITE_JSON" | jq -r '.token_id')"

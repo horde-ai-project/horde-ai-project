@@ -61,7 +61,7 @@ Local scheduling preference among invite-trusted mesh peers: prefer peers who re
 Required pin on every job: at least `model_id` + `revision_hash` (plus tokenizer/precision fields when applicable). Same pin + seed → deterministic chunk plans for tokenise/embed.
 
 **`horde://`**  
-URI scheme for invite join links (for example `horde://join?…`). Same invite as the plaintext token; the UI can show QR / copyable join URIs when mesh is bound.
+URI scheme for invite join links (for example `horde://join?…`). Same invite as the plaintext token; the UI can show QR / copyable join URIs when mesh is bound to a reachable address. The `addr` query is the mesh host:port a joiner dials — a LAN/routable IP when the listener is `0.0.0.0` / `::`, not loopback unless the invite was minted `local_only`.
 
 **Invite / invite-bounded**  
 Short-lived token that grants soft trust (mesh join) or collective bookkeeping. Mesh is invite-bounded by default — peers must redeem a valid invite; public DHT is not a substitute.
@@ -83,7 +83,7 @@ Local encrypted store for node keys, unlocked by `HORDE_PASSPHRASE`. Use the sam
 Running without mesh enabled (no `HORDE_MESH_BIND` / no runtime mesh bind). Soft-reputation effects between peers do not apply.
 
 **Loopback**  
-Addresses such as `127.0.0.1` that only accept connections from the same machine. Default HTTP bind is loopback for safety.
+Addresses such as `127.0.0.1` and `::1` that only accept connections from the same machine. Default HTTP bind is loopback for safety. A loopback **mesh** bind cannot accept joins from another computer.
 
 **Mesh**  
 Noise-encrypted peer channels among invited nodes. Listens on a **separate** address from the HTTP API and never carries admin traffic.

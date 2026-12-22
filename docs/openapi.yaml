@@ -9,6 +9,8 @@ info:
     (invite-only remains default). Mesh overlay uses a separate bind: HORDE_MESH_BIND is the
     startup default; POST /v1/admin/mesh/bind (or Host/Nodes in /ui/) enables or runtime-rebinds
     without process restart. GET /v1/admin/config is redacted (never passphrase).
+    Invite mint advertises a reachable mesh host:port in join_uri / mesh_addr (LAN IP when
+    bind is 0.0.0.0 or ::). mesh_join mint refuses unbound or loopback mesh unless local_only is true.
     No built-in AI studio. No cryptocurrency / credits.
   contact:
     name: Adam Webber
@@ -154,6 +156,12 @@ paths:
     post:
       tags: [admin]
       summary: Mint invite token
+      description: |
+        Returns the plaintext token once. For `mesh_join`, `join_uri` and `mesh_addr`
+        use a reachable mesh host:port. A specific non-loopback listen IP is used as-is.
+        Bind `0.0.0.0` or `::` substitutes this host's LAN/routable IP.
+        Unbound mesh or loopback-only bind returns 400 unless `local_only` is true
+        (same-machine invite; loopback may be advertised).
       requestBody:
         required: true
         content:
@@ -162,11 +170,13 @@ paths:
               $ref: "#/components/schemas/MintInviteRequest"
       responses:
         "200":
-          description: Plaintext token (shown once)
+          description: Plaintext token (shown once) plus reachable join_uri / mesh_addr when mesh can be advertised
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/InviteTokenPlain"
+                $ref: "#/components/schemas/MintInviteResponse"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /v1/admin/invites/redeem:
@@ -1136,6 +1146,10 @@ components:
         note:
           type: string
           nullable: true
+        local_only:
+          type: boolean
+          default: false
+          description: Same-machine invite. When true, loopback mesh may be advertised. Default false refuses unbound or loopback-only mesh for mesh_join.
     InviteTokenPlain:
       type: object
       required: [token_id, token, purpose, expires_at]
@@ -1150,6 +1164,23 @@ components:
         expires_at:
           type: string
           format: date-time
+    MintInviteResponse:
+      allOf:
+        - $ref: "#/components/schemas/InviteTokenPlain"
+        - type: object
+          properties:
+            join_uri:
+              type: string
+              nullable: true
+              description: horde://join URI using the advertised mesh host:port
+            mesh_addr:
+              type: string
+              nullable: true
+              description: Reachable mesh host:port for joiners (not 0.0.0.0 / ::; not loopback unless local_only)
+            local_only:
+              type: boolean
+            note:
+              type: string
     InviteRecord:
       type: object
       properties:

@@ -22,8 +22,7 @@ async fn json_body(res: axum::response::Response) -> serde_json::Value {
 
 #[tokio::test]
 async fn mute_list_invite_ttl_health_and_ui_assets() {
-    let data_dir =
-        std::env::temp_dir().join(format!("horde-enh2-test-{}", uuid::Uuid::new_v4()));
+    let data_dir = std::env::temp_dir().join(format!("horde-enh2-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&data_dir).unwrap();
     let (app, _state, api_key) = build_app(test_config(data_dir.clone()))
         .await
@@ -32,12 +31,7 @@ async fn mute_list_invite_ttl_health_and_ui_assets() {
     // Dark themes + shortcuts/checklist markers in operator UI.
     let ui = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/ui/")
-                .body(Body::empty())
-                .unwrap(),
-        )
+        .oneshot(Request::builder().uri("/ui/").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(ui.status(), StatusCode::OK);
@@ -113,7 +107,7 @@ async fn mute_list_invite_ttl_health_and_ui_assets() {
                 .header("Authorization", format!("Bearer {api_key}"))
                 .header("Content-Type", "application/json")
                 .body(Body::from(
-                    br#"{"purpose":"mesh_join","ttl_secs":120}"#.as_slice(),
+                    br#"{"purpose":"mesh_join","ttl_secs":120,"local_only":true}"#.as_slice(),
                 ))
                 .unwrap(),
         )

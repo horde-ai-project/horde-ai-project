@@ -534,6 +534,10 @@ tbody tr:hover {
   gap: 0.5rem;
 }
 
+.invite-share[hidden] {
+  display: none !important;
+}
+
 .qr-box {
   width: 180px;
   height: 180px;

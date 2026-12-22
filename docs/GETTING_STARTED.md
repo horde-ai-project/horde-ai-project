@@ -89,15 +89,18 @@ Mesh traffic uses its **own** listen address (not `HORDE_BIND`).
 **At start (env default):**
 
 ```bash
+# Same-machine demo only:
 export HORDE_MESH_BIND=127.0.0.1:9797
+# Other machines on the LAN (recommended for real joins):
+# export HORDE_MESH_BIND=0.0.0.0:9797
 ```
 
-Omit it to stay in local-only mode until you enable mesh later.
+Omit it to stay in local-only mode until you enable mesh later. A loopback mesh bind (`127.0.0.1` / `::1`) cannot accept joins from another computer (connection refused).
 
 **While Horde is already running (no process restart):**
 
 1. Open `http://127.0.0.1:8787/ui/` and paste your API key.
-2. On **Host**, use **Mesh bind** → enter `host:port` (for example `127.0.0.1:0` or `0.0.0.0:9100`) → **Apply bind**.
+2. On **Host**, use **Mesh bind** → enter `host:port`. For another machine, use `0.0.0.0:9100` or this host’s LAN IP. Use `127.0.0.1:0` only for same-machine tests → **Apply bind**.
 3. Or on **Nodes**, use **Set bind** the same way.
 
 Same change over HTTP:
@@ -106,15 +109,15 @@ Same change over HTTP:
 curl -s -X POST http://127.0.0.1:8787/v1/admin/mesh/bind \
   -H "Authorization: Bearer <api_key>" \
   -H 'Content-Type: application/json' \
-  -d '{"bind":"127.0.0.1:0"}'
+  -d '{"bind":"0.0.0.0:9100"}'
 ```
 
 `HORDE_MESH_BIND` is only the **startup** default. A runtime bind overrides it for the running process. Host status reads redacted `GET /v1/admin/config` (current `mesh_bind` / `mesh_enabled`). The passphrase is never sent or shown over HTTP.
 
 ### Invite and dial
 
-1. Inviter mints `purpose: "mesh_join"` via `POST /v1/admin/invites` (or Nodes → Mint invite).
-2. Joiner dials `POST /v1/admin/mesh/join` with the peer mesh address and invite token.
+1. Inviter mints `purpose: "mesh_join"` via `POST /v1/admin/invites` (or Nodes → Mint invite). The join URI / `mesh_addr` uses a **reachable** host:port. If mesh is bound to `0.0.0.0` or `::`, Horde puts this host’s LAN/routable IP in the invite. Mint **refuses** unbound or loopback-only mesh unless you pass `"local_only": true` (or check **Local-only invite** in the UI) for a same-machine join.
+2. Joiner dials `POST /v1/admin/mesh/join` with the peer mesh address from the invite (not the HTTP bind, and not `127.0.0.1` unless both nodes share one machine).
 3. Bootstrap peers are publish-only; invite join is still required for soft trust.
 
 Quick demo script: `./scripts/demo-two-node.sh`.

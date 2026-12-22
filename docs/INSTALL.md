@@ -82,7 +82,7 @@ Useful variables (see [`.env.example`](../.env.example)):
 | `HORDE_DATA_DIR` | no | Data directory (default `./horde-data`) |
 | `HORDE_HOSTNAME` | no | Friendly host label |
 | `HORDE_BIND` | no | HTTP API bind (default `127.0.0.1:8787`) |
-| `HORDE_MESH_BIND` | no | **Startup** mesh listen address; omit for local-only. Override while running via UI or `POST /v1/admin/mesh/bind` (no restart) |
+| `HORDE_MESH_BIND` | no | **Startup** mesh listen address; omit for local-only. Use `0.0.0.0` or a LAN IP if other machines will join. Override while running via UI or `POST /v1/admin/mesh/bind` (no restart) |
 | `HORDE_BOOTSTRAP_PEERS` | no | Comma-separated publish-only peer addresses |
 | `HORDE_PUBLIC_DHT` | no | Set `1` only to opt into the public DHT stub (default off) |
 | `HORDE_UI_DIR` | no | Path to operator UI assets (default: resolve `./ui`) |
@@ -159,13 +159,13 @@ The mesh listener is **not** the HTTP API bind.
 | Operator UI | **Host → Mesh bind** (Apply bind) or **Nodes → Set bind** while running |
 | Admin API | `POST /v1/admin/mesh/bind` with body `{ "bind": "host:port" }` |
 
-Runtime changes are a **true rebind**: Horde keeps running and only replaces the mesh accept socket. You do **not** need to restart the process. Examples: `127.0.0.1:0` (ephemeral port), `0.0.0.0:9100`.
+Runtime changes are a **true rebind**: Horde keeps running and only replaces the mesh accept socket. You do **not** need to restart the process. Examples: `0.0.0.0:9100` (LAN / other machines), `127.0.0.1:0` (same-machine only).
 
 ```bash
 curl -s -X POST http://127.0.0.1:8787/v1/admin/mesh/bind \
   -H "Authorization: Bearer <api_key>" \
   -H 'Content-Type: application/json' \
-  -d '{"bind":"127.0.0.1:0"}'
+  -d '{"bind":"0.0.0.0:9100"}'
 ```
 
 Check the live redacted view (passphrase is **never** included):
@@ -182,8 +182,8 @@ Look for `mesh_enabled` and `mesh_bind` (the current listen address after any re
 Mesh traffic uses a **separate** bind from the HTTP admin/studio API.
 
 1. Start each node with its own data dir, passphrase, and API bind. Set `HORDE_MESH_BIND` at start **or** enable/rebind later from the UI / `POST /v1/admin/mesh/bind` (see above).
-2. On the inviter, mint a short-lived invite with purpose `mesh_join` via `POST /v1/admin/invites`.
-3. On the joiner, dial with `POST /v1/admin/mesh/join` and body `{ "peer_addr": "<inviter-mesh-addr>", "token": "<invite-token>" }`.
+2. On the inviter, mint a short-lived invite with purpose `mesh_join` via `POST /v1/admin/invites`. Bind mesh to a reachable address first (`0.0.0.0` or LAN IP). The response `join_uri` / `mesh_addr` use that reachable host:port. Loopback mint requires `"local_only": true`.
+3. On the joiner, dial with `POST /v1/admin/mesh/join` and body `{ "peer_addr": "<inviter-mesh-addr>", "token": "<invite-token>" }`. Use the advertised address from the invite, not `127.0.0.1`, unless both nodes are on one machine.
 4. `HORDE_BOOTSTRAP_PEERS` is publish-only — it does **not** grant job authority. Soft trust still requires an invite join.
 5. Public DHT discovery stays **off** unless you explicitly opt in (`HORDE_PUBLIC_DHT=1` or `POST /v1/admin/mesh/dht`).
 

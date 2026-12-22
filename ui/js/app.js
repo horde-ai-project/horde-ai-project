@@ -380,6 +380,7 @@ function rememberInvite(out) {
     ttl_secs: Number($("#mint-ttl")?.value) || 3600,
     note: $("#mint-note")?.value?.trim() || "",
     token_id: out.token_id,
+    local_only: Boolean(out.local_only || $("#mint-local-only")?.checked),
   };
   startInviteCountdown();
 }
@@ -390,6 +391,8 @@ function renderInviteQr(uri) {
   const input = $("#invite-join-uri");
   if (!uri) {
     share.hidden = true;
+    if (input) input.value = "";
+    if (box) box.innerHTML = "";
     return;
   }
   share.hidden = false;
@@ -950,22 +953,16 @@ function wireForms() {
     const note = $("#mint-note").value.trim();
     if (note) body.note = note;
     else if (renew && runtime.lastInvite?.note) body.note = runtime.lastInvite.note;
+    const localOnly = Boolean(
+      $("#mint-local-only")?.checked || (renew && runtime.lastInvite?.local_only)
+    );
+    if (localOnly) body.local_only = true;
     const out = await api("/v1/admin/invites", { method: "POST", body });
     showOut($("#mint-out"), out);
     rememberInvite(out);
     markChecklist("mint", true);
-    let uri = out.join_uri;
-    if (!uri && out.token) {
-      const addr =
-        out.mesh_addr ||
-        $("#nodes-mesh-bind-input").value.trim() ||
-        $("#mesh-bind-input").value.trim();
-      if (addr) {
-        const exp = encodeURIComponent(out.expires_at || "");
-        uri = `horde://join?addr=${encodeURIComponent(addr)}&token=${encodeURIComponent(out.token)}&expires=${exp}`;
-      }
-    }
-    renderInviteQr(uri || null);
+    // Use the API join_uri only — do not invent a localhost / 0.0.0.0 URI from bind fields.
+    renderInviteQr(out.join_uri || null);
     return out;
   }
 
@@ -988,6 +985,7 @@ function wireForms() {
       await mintInvite({ renew: true });
     } catch (err) {
       showOut($("#mint-out"), String(err.message || err));
+      renderInviteQr(null);
     }
   });
 

@@ -105,10 +105,10 @@
 
         <article class="block">
           <h2>Mesh bind</h2>
-          <p class="note">Invite-bounded mesh listener (separate from the HTTP API bind). Changes apply at runtime — no process restart. Passphrase is never sent here.</p>
+          <p class="note">Invite-bounded mesh listener (separate from the HTTP API bind). Changes apply at runtime — no process restart. Passphrase is never sent here. For invites another machine can accept, bind <span class="mono">0.0.0.0:&lt;port&gt;</span> or this host’s LAN IP. Loopback (<span class="mono">127.0.0.1</span> / <span class="mono">::1</span>) is same-machine only.</p>
           <form id="mesh-bind-form" class="form-row">
             <label>Address
-              <input id="mesh-bind-input" class="mono" type="text" placeholder="127.0.0.1:0" required autocomplete="off" />
+              <input id="mesh-bind-input" class="mono" type="text" placeholder="0.0.0.0:9100" required autocomplete="off" />
             </label>
             <button type="submit" class="btn primary">Apply bind</button>
           </form>
@@ -259,10 +259,15 @@
               <label>Note
                 <input id="mint-note" type="text" placeholder="optional" />
               </label>
+              <label class="check span-2">
+                <input id="mint-local-only" type="checkbox" />
+                Local-only invite (advertise loopback for same-machine join)
+              </label>
               <div class="form-actions">
                 <button type="submit" class="btn primary">Mint</button>
               </div>
             </form>
+            <p class="note">Cross-machine invites need mesh bound to <span class="mono">0.0.0.0</span> or this host’s LAN IP. Mint refuses loopback / unbound mesh unless Local-only is checked. Join links use a reachable host:port, not <span class="mono">127.0.0.1</span> or <span class="mono">0.0.0.0</span>.</p>
             <p class="note warn">Plaintext token is shown once — copy it now. QR / horde:// link encodes the same invite (no protocol crypto change).</p>
             <pre id="mint-out" class="out" hidden></pre>
             <div id="invite-share" class="invite-share" hidden>
@@ -285,7 +290,7 @@
                 <input id="join-paste" type="text" placeholder="horde://join?addr=…&amp;token=…" autocomplete="off" />
               </label>
               <label>Peer mesh address
-                <input id="join-addr" type="text" placeholder="127.0.0.1:9797" required />
+                <input id="join-addr" type="text" placeholder="192.168.1.10:9100" required />
               </label>
               <label>Invite token
                 <input id="join-token" type="text" required autocomplete="off" />
